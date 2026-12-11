@@ -43,20 +43,33 @@ GitHub Actions, workflow `kernel-and-iso` (workflow_dispatch). The runner:
 
 ## Run it
 
-QEMU (the exact command the build uses to prove the boot):
+QEMU, UEFI firmware, virtio-gpu (this is the exact configuration the build uses to prove
+the boot):
 
 ```bash
-qemu-system-x86_64 -name Cybermode -machine pc -m 2560 -smp 2 \
-  -drive file=cybermode-1.0-x86_64.iso,if=virtio,media=cdrom,readonly=on \
+qemu-system-x86_64 -name Cybermode -machine q35 -m 3072 -smp 2 -cpu max \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,file=OVMF_VARS_4M.fd \
+  -drive file=cybermode-1.0-x86_64.iso,media=cdrom,readonly=on \
   -device virtio-gpu-pci -device virtio-tablet -device virtio-keyboard \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0
+  -vga none -boot order=d
 ```
 
-`virtio-gpu` matters: with a plain VGA adapter OpenHarmony's `foundation` process has no
-`/dev/dri/renderD128` and the desktop does not come up.
+On Debian/Ubuntu install `qemu-system-x86` and `ovmf`, and copy
+`/usr/share/OVMF/OVMF_VARS_4M.fd` to the file you pass above.
 
-Limbo x86 PC (Android): load the ISO as the CD-ROM, machine `pc`, 2 GB RAM or more, and pick a
-virtio GPU if your Limbo build offers one.
+Two things matter:
+
+- **UEFI, not BIOS.** Booting this medium under SeaBIOS with the CD attached as a virtio
+  device never reached the kernel (blank screen, empty serial log). UEFI + the CD on the
+  AHCI controller + `virtio-gpu` is the path that boots.
+- **virtio-gpu.** With a plain VGA adapter OpenHarmony's `foundation` process has no
+  `/dev/dri/renderD128` and the desktop does not come up.
+
+Limbo x86 PC (Android): its x86 emulator offers only std / cirrus / vmware VGA
+(`virtio-gpu-pci` is in its VGA list for arm/arm64 only), so the desktop most likely will not
+come up there. You can try `-device virtio-gpu-pci` in Limbo's Advanced args field, or use
+Termux with `qemu-system-x86_64`, which is the same path that works on a PC.
 
 ## Status and limits
 
