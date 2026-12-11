@@ -1,6 +1,6 @@
 #!/bin/bash
-# Boot the Cybermode ISO in QEMU on the runner and capture screenshots over QMP.
-# Never fails the build: every error path prints a note and exits 0.
+# Boot the Cybermode ISO in QEMU (UEFI/OVMF + AHCI CD + virtio-gpu) and capture
+# screenshots over QMP. Never fails the build: every error path prints a note and exits 0.
 set -uo pipefail
 ISO=${1:?iso path}
 OUT=${2:-/mnt/shots}
@@ -9,19 +9,41 @@ REPO_DIR=${4:-}
 mkdir -p "$OUT"
 
 if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
-  echo "[cybermode] installing qemu-system-x86"
+  echo "[cybermode] installing qemu-system-x86 + ovmf"
   sudo apt-get -qq update >/dev/null 2>&1 || true
-  sudo apt-get -y -qq install qemu-system-x86 >/dev/null 2>&1 || { echo "[cybermode] qemu install failed, skipping boot"; exit 0; }
+  sudo apt-get -y -qq install qemu-system-x86 ovmf >/dev/null 2>&1 || { echo "[cybermode] qemu install failed, skipping boot"; exit 0; }
 fi
+
+OVMF_CODE=""
+for c in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF.fd; do
+  [ -f "$c" ] && OVMF_CODE=$c && break
+done
+if [ -z "$OVMF_CODE" ]; then
+  echo "[cybermode] no OVMF firmware, installing ovmf"
+  sudo apt-get -y -qq install ovmf >/dev/null 2>&1 || true
+  for c in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF.fd; do
+    [ -f "$c" ] && OVMF_CODE=$c && break
+  done
+fi
+echo "[cybermode] OVMF: ${OVMF_CODE:-none}"
+if [ -z "$OVMF_CODE" ]; then echo "[cybermode] cannot boot without firmware, skipping"; exit 0; fi
+VARS=""
+for v in /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd; do
+  [ -f "$v" ] && VARS=$v && break
+done
+cp "$VARS" /tmp/cm-OVMF_VARS.fd 2>/dev/null || : > /tmp/cm-OVMF_VARS.fd
 
 ACCEL=tcg; CPU="-cpu max"
 if [ -w /dev/kvm ]; then ACCEL=kvm; CPU="-cpu host"; fi
-echo "[cybermode] booting $ISO with accel=$ACCEL"
+echo "[cybermode] booting $ISO (UEFI, accel=$ACCEL)"
 SOCK=/tmp/cm-qmp.sock; rm -f "$SOCK"
-qemu-system-x86_64 -name Cybermode -machine pc,accel=$ACCEL -m 2560 -smp 2 $CPU \
-  -drive file="$ISO",if=virtio,media=cdrom,readonly=on \
+qemu-system-x86_64 -name Cybermode -machine q35,accel=$ACCEL -m 3072 -smp 2 $CPU \
+  -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+  -drive if=pflash,format=raw,file=/tmp/cm-OVMF_VARS.fd \
+  -drive file="$ISO",media=cdrom,readonly=on \
   -device virtio-gpu-pci -device virtio-tablet -device virtio-keyboard \
-  -vga none -display none -qmp unix:"$SOCK",server,nowait \
+  -vga none -display none -boot order=d \
+  -qmp unix:"$SOCK",server,nowait \
   -serial "file:$OUT/serial.log" \
   -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
   -pidfile /tmp/cm.pid > "$OUT/qemu.log" 2>&1 &
@@ -86,10 +108,15 @@ def ppm_to_png(src, dst):
 
 def shot(idx):
     png = os.path.join(out, "shot-%03d.png" % idx)
+    ppm = os.path.join(out, "shot-%03d.ppm" % idx)
+    for fn in (png, ppm):
+        if os.path.exists(fn):
+            os.remove(fn)
     r = cmd({"execute": "screendump", "arguments": {"filename": png, "format": "png"}})
-    if r is None or "error" in r:
-        ppm = os.path.join(out, "shot-%03d.ppm" % idx)
+    time.sleep(1.5)   # screendump is asynchronous: the file lands just after the reply
+    if not os.path.exists(png) or os.path.getsize(png) < 200:
         r2 = cmd({"execute": "screendump", "arguments": {"filename": ppm}})
+        time.sleep(1.5)
         if os.path.exists(ppm) and os.path.getsize(ppm) > 1000:
             try:
                 ppm_to_png(ppm, png)
@@ -99,11 +126,11 @@ def shot(idx):
     if os.path.exists(png):
         print("[cybermode] shot %d at t+%ds: %d bytes" % (idx, int(time.time() - t0all), os.path.getsize(png)), flush=True)
     else:
-        print("[cybermode] shot %d failed: %s" % (idx, json.dumps(r)[:200]), flush=True)
+        print("[cybermode] shot %d failed: %s" % (idx, json.dumps(r)[:160]), flush=True)
 
 cmd({"execute": "qmp_capabilities"})
 t0all = time.time()
-plan = [15] + [15 + 40 * k for k in range(1, 60)]
+plan = [20, 35, 50, 65, 80] + [80 + 40 * k for k in range(1, 60)]
 idx = 0
 for t in plan:
     if time.time() - t0all >= minutes * 60:
@@ -120,10 +147,9 @@ sleep 2
 kill $QPID 2>/dev/null || true
 wait $QPID 2>/dev/null || true
 
-echo "[cybermode] serial log tail:"
-tail -40 "$OUT/serial.log" 2>/dev/null || echo "(no serial log)"
+echo "[cybermode] serial log: $(wc -c < "$OUT/serial.log" 2>/dev/null || echo 0) bytes"
+tail -30 "$OUT/serial.log" 2>/dev/null || echo "(no serial log)"
 
-# Publish the screenshots back to the repository so the agent can inspect them.
 REPO=${GITHUB_REPOSITORY:-}
 TOK=""
 if [ -n "$REPO_DIR" ] && [ -f "$REPO_DIR/.git/config" ]; then
@@ -134,12 +160,10 @@ if [ -n "$REPO_DIR" ] && [ -f "$REPO_DIR/.git/config" ]; then
 fi
 echo "[cybermode] screenshot publish target: repo=${REPO:-none} token=$([ -n "$TOK" ] && echo present || echo missing)"
 if [ -z "$REPO" ] || [ -z "$TOK" ]; then
-  echo "[cybermode] no repo credential, screenshots stay on the runner"
   ls -l "$OUT"
   exit 0
 fi
-count=0
-for p in $(ls -1 "$OUT"/shot-*.png 2>/dev/null | tail -8); do
+for p in $(ls -1 "$OUT"/shot-*.png 2>/dev/null | tail -10); do
   payload=$(mktemp)
   python3 -c 'import base64,json,sys; print(json.dumps({"message":"ci: cybermode boot screenshot","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode(),"branch":"main"}))' "$p" > "$payload"
   code=$(curl -sS -o /tmp/up.json -w '%{http_code}' -X PUT \
@@ -148,7 +172,5 @@ for p in $(ls -1 "$OUT"/shot-*.png 2>/dev/null | tail -8); do
     "https://api.github.com/repos/$REPO/contents/shots/$(basename "$p")")
   echo "[cybermode] upload $(basename "$p") -> HTTP $code"
   rm -f "$payload"
-  count=$((count+1))
 done
-echo "[cybermode] uploaded $count screenshots to $REPO/shots"
 exit 0

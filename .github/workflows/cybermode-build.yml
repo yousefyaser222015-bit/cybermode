@@ -55,7 +55,7 @@ jobs:
           sudo -E apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -y install \
             build-essential bc flex bison libssl-dev libelf-dev dwarves cpio kmod rsync \
             python3 git curl zstd xz-utils xorriso mtools grub-pc-bin grub-efi-amd64-bin grub-common grub2-common \
-            busybox-static gdisk dosfstools f2fs-tools e2fsprogs qemu-system-x86
+            busybox-static gdisk dosfstools f2fs-tools e2fsprogs qemu-system-x86 ovmf
 
       - uses: actions/checkout@v4
 
@@ -74,7 +74,7 @@ jobs:
       - name: Apply the Cybermode layer and assemble the ISO
         env:
           CYBERMODE_SHOTS_DIR: /mnt/shots
-          CYBERMODE_SHOTS_MINUTES: "26"
+          CYBERMODE_SHOTS_MINUTES: "30"
           CYBERMODE_SKIP_SHOTS: ${{ (inputs.capture_screenshots == '0') && '1' || '0' }}
         run: |
           set -euo pipefail
