@@ -71,15 +71,30 @@ jobs:
           ls -la prebuilt/*/images | head -20
           df -h /mnt
 
-      - name: Apply the Cybermode layer and assemble the ISO
+      - name: Fetch the previous release as the benchmark reference
+        run: |
+          set -euo pipefail
+          curl -fL --retry 2 -o /mnt/ref.iso.xz \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/cybermode-v1.0/cybermode-1.0-x86_64.iso.xz" || { echo "no reference ISO, skipping the before measurement"; exit 0; }
+          unxz -f /mnt/ref.iso.xz
+          mv /mnt/ref.iso /mnt/reference.iso
+          ls -l /mnt/reference.iso
+
+      - name: Apply the Cybermode layer, slim it, assemble the ISO
         env:
-          CYBERMODE_SHOTS_DIR: /mnt/shots
-          CYBERMODE_SHOTS_MINUTES: ${{ github.event_name == 'workflow_dispatch' && '30' || '2' }}
-          CYBERMODE_SKIP_SHOTS: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_screenshots == '0' && '1' || '0' }}
+          CYBERMODE_SLIM: "1"
+          CYBERMODE_REPACK: "1"
+          CYBERMODE_SYSTEM_MB: "1560"
+          CYBERMODE_BENCH: "lite-uefi-virtio:uefi:2048:2:virtio lite-bios-vmware:bios:2048:2:vmware"
+          CYBERMODE_BENCH_MINUTES: "20"
+          CYBERMODE_BENCH_INTERVAL: "10"
+          CYBERMODE_BENCH_DIR: /mnt/bench
+          CYBERMODE_REF_ISO: /mnt/reference.iso
+          CYBERMODE_REF_CONFIG: "ref-uefi-virtio:uefi:2048:2:virtio"
         run: |
           set -euo pipefail
           P=$(ls -d /mnt/prebuilt/*x86_64_virt*)
-          mkdir -p /mnt/iso-out
+          mkdir -p /mnt/iso-out /mnt/bench
           WORK=/mnt/isostage sudo -E bash scripts/build-iso.sh "$P/images" "/mnt/iso-out/$ISO_NAME" "$P/images/bzImage"
           cd /mnt/iso-out && sha256sum *.iso | tee SHA256SUMS && ls -la
           df -h /mnt
@@ -91,6 +106,7 @@ jobs:
           path: |
             /mnt/iso-out/*.iso
             /mnt/iso-out/SHA256SUMS
+            /mnt/iso-out/cybermode-slim-report.txt
           compression-level: 0
           retention-days: 14
 

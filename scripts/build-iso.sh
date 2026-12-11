@@ -38,6 +38,18 @@ mv "$WORK/vendor.img" "$STAGE/images/vendor.img"
 echo "[*] applying the Cybermode layer"
 bash "$HERE/scripts/cybermode-apply.sh" "$STAGE/images/system.img" "$STAGE/images/vendor.img" "$HERE/assets"
 
+# ---- Cybermode-lite: drop the payload a desktop demo does not need, then compact ----
+if [ "${CYBERMODE_SLIM:-1}" = "1" ]; then
+  bash "$HERE/scripts/cybermode-slim.sh" "$STAGE/images/system.img" "$HERE/slim" "$WORK/cybermode-slim-report.txt" || echo "[*] slim step failed, keeping the stock payload"
+  if [ "$(id -u)" = "0" ] && [ "${CYBERMODE_REPACK:-1}" = "1" ]; then
+    bash "$HERE/scripts/cybermode-repack.sh" "$STAGE/images/system.img" "${CYBERMODE_SYSTEM_MB:-1560}" || echo "[*] repack failed, keeping the original image size"
+  else
+    echo "[*] repack skipped (needs root)"
+  fi
+  cp "$WORK/cybermode-slim-report.txt" "$(dirname "$OUT")/cybermode-slim-report.txt" 2>/dev/null || true
+  ls -l "$STAGE/images/system.img"
+fi
+
 gzip -9c "$IMGS/sys_prod.img"  > "$STAGE/images/sys_prod.img.gz"
 gzip -9c "$IMGS/chip_prod.img" > "$STAGE/images/chip_prod.img.gz"
 cp "$IMGS/updater.img" "$STAGE/images/updater.img"
@@ -97,9 +109,28 @@ ls -la "$OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"
 echo "[*] staging dir kept at $STAGE (WORK=$WORK)"
 
-# ---- Boot it and capture screenshots (runner has the CPU for TCG) ----
-if [ "${CYBERMODE_SKIP_SHOTS:-0}" = "1" ]; then
-  echo "[*] screenshot capture skipped (CYBERMODE_SKIP_SHOTS=1)"
-else
-  bash "$HERE/scripts/cybermode-boot-shots.sh" "$OUT" "${CYBERMODE_SHOTS_DIR:-/mnt/shots}" "${CYBERMODE_SHOTS_MINUTES:-26}" "$HERE" || echo "[*] screenshot capture returned non-zero (ignored)"
+# ---- Boot benchmarks (time to desktop) on the runner ----
+if [ "${CYBERMODE_SKIP_BENCH:-0}" != "1" ]; then
+  BENCH_DIR=${CYBERMODE_BENCH_DIR:-/mnt/bench}
+  mkdir -p "$BENCH_DIR"
+  for c in ${CYBERMODE_BENCH:-lite-uefi-virtio:uefi:2048:2:virtio}; do
+    bash "$HERE/scripts/cybermode-bench.sh" "$OUT" "$BENCH_DIR" "$c" "${CYBERMODE_BENCH_MINUTES:-20}" "${CYBERMODE_BENCH_INTERVAL:-10}" || echo "[*] bench $c returned non-zero"
+  done
+  if [ -n "${CYBERMODE_REF_ISO:-}" ] && [ -f "${CYBERMODE_REF_ISO}" ]; then
+    bash "$HERE/scripts/cybermode-bench.sh" "$CYBERMODE_REF_ISO" "$BENCH_DIR" "${CYBERMODE_REF_CONFIG:-ref-uefi-virtio:uefi:2048:2:virtio}" "${CYBERMODE_BENCH_MINUTES:-20}" "${CYBERMODE_BENCH_INTERVAL:-10}" || echo "[*] reference bench returned non-zero"
+  fi
+  echo "[*] bench results:"
+  for r in "$BENCH_DIR"/*/result.json; do [ -f "$r" ] && echo "    $r: $(cat "$r")"; done
+  # publish the evidence: results, kept frames, serial logs, the removal report
+  RUN=${GITHUB_RUN_ID:-run}
+  bash "$HERE/scripts/cybermode-upload.sh" "$(dirname "$OUT")/cybermode-slim-report.txt" "bench/$RUN/cybermode-slim-report.txt" "$HERE" || true
+  for d in "$BENCH_DIR"/*/; do
+    cfg=$(basename "$d")
+    [ -f "$d/result.json" ] && bash "$HERE/scripts/cybermode-upload.sh" "$d/result.json" "bench/$RUN/$cfg/result.json" "$HERE" || true
+    [ -f "$d/serial.log" ] && gzip -9c "$d/serial.log" > "$d/serial.log.gz" && bash "$HERE/scripts/cybermode-upload.sh" "$d/serial.log.gz" "bench/$RUN/$cfg/serial.log.gz" "$HERE" || true
+    for p in "$d"/*.png; do
+      [ -f "$p" ] || continue
+      bash "$HERE/scripts/cybermode-upload.sh" "$p" "bench/$RUN/$cfg/$(basename "$p")" "$HERE" || true
+    done
+  done
 fi

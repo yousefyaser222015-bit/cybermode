@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Sample a running QEMU guest over QMP and detect when the desktop appears.
+
+Writes shots as PNG into the output directory, prints progress, and exits with a
+JSON result on the last line:
+  {"config": ..., "time_to_ui": <seconds|null>, "frames": n, "peak_score": x}
+Detection: fraction of pixels that are clearly coloured (saturated), which is
+~0.9 for the Cybermode wallpaper, ~0.05 for the GRUB menu and ~0.02 for a text
+console.
+"""
+import json, os, socket, struct, sys, time, zlib
+
+def ppm_to_png(src, dst):
+    data = open(src, "rb").read()
+    parts, i = [], 0
+    while len(parts) < 4:
+        while data[i:i+1].isspace():
+            i += 1
+        if data[i:i+1] == b"#":
+            while data[i:i+1] != b"\n":
+                i += 1
+            continue
+        j = i
+        while not data[j:j+1].isspace():
+            j += 1
+        parts.append(data[i:j]); i = j
+    i += 1
+    w, h = int(parts[1]), int(parts[2])
+    px = data[i:i + w*h*3]
+    raw = b"".join(b"\x00" + px[y*w*3:(y+1)*w*3] for y in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 6))
+           + chunk(b"IEND", b""))
+    open(dst, "wb").write(png)
+
+def score_ppm(path):
+    data = open(path, "rb").read()
+    parts, i = [], 0
+    while len(parts) < 4:
+        while data[i:i+1].isspace():
+            i += 1
+        if data[i:i+1] == b"#":
+            while data[i:i+1] != b"\n":
+                i += 1
+            continue
+        j = i
+        while not data[j:j+1].isspace():
+            j += 1
+        parts.append(data[i:j]); i = j
+    i += 1
+    w, h = int(parts[1]), int(parts[2])
+    px = data[i:i + w*h*3]
+    n = w * h
+    colorful = 0
+    step = 4
+    total = 0
+    for k in range(0, n, step):
+        r, g, b = px[k*3], px[k*3+1], px[k*3+2]
+        mx, mn = max(r, g, b), min(r, g, b)
+        if mx > 40 and (mx - mn) > 30:
+            colorful += 1
+        total += 1
+    return colorful / max(total, 1)
+
+def main():
+    sock_path, out, config, minutes, interval = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5])
+    os.makedirs(out, exist_ok=True)
+    s = socket.socket(socket.AF_UNIX); s.settimeout(30); s.connect(sock_path)
+    f = s.makefile("rwb")
+
+    def cmd(c, timeout=90):
+        try:
+            f.write((json.dumps(c) + "\n").encode()); f.flush()
+        except Exception as e:
+            print("[bench] qmp write failed: %s" % e, flush=True); return None
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            try:
+                line = f.readline()
+            except Exception:
+                return None
+            if not line:
+                return None
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            if "event" in o:
+                continue
+            return o
+        return None
+
+    cmd({"execute": "qmp_capabilities"})
+    t0 = time.time()
+    deadline = t0 + minutes * 60
+    n = 0
+    peak = 0.0
+    time_to_ui = None
+    keep = []
+    while time.time() < deadline:
+        time.sleep(interval)
+        n += 1
+        ppm = os.path.join(out, "frame-%03d.ppm" % n)
+        cmd({"execute": "screendump", "arguments": {"filename": ppm}})
+        time.sleep(1.0)  # screendump is asynchronous
+        if not os.path.exists(ppm):
+            print("[bench] frame %d missing" % n, flush=True)
+            continue
+        try:
+            sc = score_ppm(ppm)
+        except Exception as e:
+            print("[bench] frame %d unreadable: %s" % (n, e), flush=True)
+            continue
+        el = int(time.time() - t0)
+        peak = max(peak, sc)
+        print("[bench] %s frame %d t+%ds score %.3f" % (config, n, el, sc), flush=True)
+        png = os.path.join(out, "frame-%03d.png" % n)
+        if n <= 2 or sc > 0.45:
+            ppm_to_png(ppm, png)
+            keep.append(png)
+        if sc > 0.45 and time_to_ui is None:
+            time_to_ui = el
+            print("[bench] %s DESKTOP at t+%ds" % (config, el), flush=True)
+            # two more frames to prove it is stable, then stop
+            for extra in range(2):
+                time.sleep(interval)
+                n += 1
+                p2 = os.path.join(out, "frame-%03d.ppm" % n)
+                cmd({"execute": "screendump", "arguments": {"filename": p2}})
+                time.sleep(1.0)
+                if os.path.exists(p2):
+                    try:
+                        sc2 = score_ppm(p2)
+                    except Exception:
+                        sc2 = 0
+                    print("[bench] %s frame %d t+%ds score %.3f" % (config, n, int(time.time() - t0), sc2), flush=True)
+                    ppm_to_png(p2, os.path.join(out, "frame-%03d.png" % n))
+                    keep.append(os.path.join(out, "frame-%03d.png" % n))
+            break
+        os.remove(ppm)
+    cmd({"execute": "quit"})
+    print(json.dumps({"config": config, "time_to_ui": time_to_ui, "frames": n, "peak_score": round(peak, 3),
+                      "kept": [os.path.basename(p) for p in keep]}))
+
+main()
