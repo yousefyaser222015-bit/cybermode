@@ -79,7 +79,7 @@ DISK=$LIVE   # installed system: disk-init maps GPT partitions (by PARTNAME) to 
 sed -e "s|@OHOS_COMMON@|$OHOS_COMMON|g" -e "s|@LIVE_MOUNTS@|$LIVE|g" "$HERE/src/grub/iso-grub.cfg.in" > "$STAGE/boot/grub/grub.cfg"
 sed -e "s|@OHOS_COMMON@|$OHOS_COMMON|g" -e "s|@DISK_MOUNTS@|$DISK|g" "$HERE/src/grub/disk-grub.cfg.in" > "$STAGE/ohos/disk-grub.cfg"
 cp /usr/share/grub/unicode.pf2 "$STAGE/boot/grub/" 2>/dev/null || true
-cp "$HERE/assets/grub-bg.png" "$STAGE/boot/grub/cybermode-bg.png"
+if [ -f "$HERE/assets/grub-bg.png" ]; then cp "$HERE/assets/grub-bg.png" "$STAGE/boot/grub/cybermode-bg.png"; else echo "[*] no grub background asset, plain colours only"; fi
 cat > "$STAGE/README.txt" <<'R'
 CYBERMODE 1.0 - x86_64 (OpenHarmony 7.0 based) - experimental, VMs only.
 

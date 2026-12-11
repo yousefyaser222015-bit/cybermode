@@ -30,3 +30,6 @@ tests/
 *.pem
 *.key
 hosts.yml
+
+# Cybermode assets (the boot menu background)
+!assets/*.png
