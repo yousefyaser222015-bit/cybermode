@@ -1,0 +1,116 @@
+name: cybermode-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      prebuilt_tag:
+        description: "harmony-contrib/ohos-qemu release tag"
+        required: true
+        default: "v20261204"
+      capture_screenshots:
+        description: "Boot the ISO in QEMU and capture screenshots (1/0)"
+        required: true
+        default: "1"
+  push:
+    tags:
+      - "cybermode-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cybermode-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Cybermode 1.0 x86_64 ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      PREBUILT_TAG: ${{ inputs.prebuilt_tag || 'v20261204' }}
+      PREBUILT_ASSET: openharmony-qemu-x86_64-x86_64_virt-2in1.tar.gz
+      PREBUILT_SHA256: 036366455a1818cf88615aea8edcc8acaeb897d8c4c5cdbbd802c9a0af90e2e9
+      CAPTURE_SHOTS: ${{ inputs.capture_screenshots || '1' }}
+      ISO_NAME: cybermode-1.0-x86_64.iso
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+                      /usr/local/share/powershell /usr/local/lib/node_modules "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune --all --force || true
+          sudo apt-get remove -y --purge '^llvm-.*' '^mongodb-.*' '^mysql-.*' azure-cli google-chrome-stable firefox powershell >/dev/null 2>&1 || true
+          sudo apt-get autoremove -y >/dev/null 2>&1 || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc flex bison libssl-dev libelf-dev dwarves cpio kmod rsync \
+            python3 git curl zstd xz-utils xorriso mtools grub-pc-bin grub-efi-amd64-bin grub-common grub2-common \
+            busybox-static gdisk dosfstools f2fs-tools e2fsprogs qemu-system-x86
+
+      - uses: actions/checkout@v4
+
+      - name: Download the OpenHarmony 7.0 x86_64 images
+        working-directory: /mnt
+        run: |
+          set -euo pipefail
+          sudo chown "$USER" /mnt
+          curl -fL --retry 3 -o "$PREBUILT_ASSET" \
+            "https://github.com/harmony-contrib/ohos-qemu/releases/download/$PREBUILT_TAG/$PREBUILT_ASSET"
+          echo "$PREBUILT_SHA256  $PREBUILT_ASSET" | sha256sum -c -
+          mkdir -p prebuilt && tar -xzf "$PREBUILT_ASSET" -C prebuilt && rm "$PREBUILT_ASSET"
+          ls -la prebuilt/*/images | head -20
+          df -h /mnt
+
+      - name: Apply the Cybermode layer and assemble the ISO
+        env:
+          CYBERMODE_SHOTS_DIR: /mnt/shots
+          CYBERMODE_SHOTS_MINUTES: "26"
+          CYBERMODE_SKIP_SHOTS: ${{ (inputs.capture_screenshots == '0') && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          P=$(ls -d /mnt/prebuilt/*x86_64_virt*)
+          mkdir -p /mnt/iso-out
+          WORK=/mnt/isostage sudo -E bash scripts/build-iso.sh "$P/images" "/mnt/iso-out/$ISO_NAME" "$P/images/bzImage"
+          cd /mnt/iso-out && sha256sum *.iso | tee SHA256SUMS && ls -la
+          df -h /mnt
+
+      - name: Upload the ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cybermode-1.0-x86_64-iso
+          path: |
+            /mnt/iso-out/*.iso
+            /mnt/iso-out/SHA256SUMS
+          compression-level: 0
+          retention-days: 14
+
+      - name: Compress the ISO for the release
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          cd /mnt/iso-out
+          xz -T0 -6 -k -f "$ISO_NAME"
+          ls -la
+          df -h /mnt
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            /mnt/iso-out/cybermode-1.0-x86_64.iso.xz
+            /mnt/iso-out/SHA256SUMS
+          body: |
+            Cybermode 1.0 for x86_64, built from the OpenHarmony 7.0 standard-system
+            x86_64_virt images (harmony-contrib/ohos-qemu), with the Cybermode identity,
+            dark wallpapers, Cybermode boot menu and Cybermode product params baked in.
+
+            Experimental, VMs only. Boots on BIOS and UEFI. The installer erases the disk you pick.
+
+            Download `cybermode-1.0-x86_64.iso.xz`, then: `unxz cybermode-1.0-x86_64.iso.xz`
