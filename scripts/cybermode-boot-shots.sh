@@ -163,13 +163,14 @@ if [ -z "$REPO" ] || [ -z "$TOK" ]; then
   ls -l "$OUT"
   exit 0
 fi
-for p in $(ls -1 "$OUT"/shot-*.png 2>/dev/null | tail -10); do
+LIST=$( { ls -1 "$OUT"/shot-*.png 2>/dev/null | head -6; ls -1 "$OUT"/shot-*.png 2>/dev/null | tail -6; } | sort -u )
+for p in $LIST; do
   payload=$(mktemp)
   python3 -c 'import base64,json,sys; print(json.dumps({"message":"ci: cybermode boot screenshot","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode(),"branch":"main"}))' "$p" > "$payload"
   code=$(curl -sS -o /tmp/up.json -w '%{http_code}' -X PUT \
     -H "Authorization: Basic $TOK" -H "Accept: application/vnd.github+json" \
     -H "Content-Type: application/json" --data-binary @"$payload" \
-    "https://api.github.com/repos/$REPO/contents/shots/$(basename "$p")")
+    "https://api.github.com/repos/$REPO/contents/shots/${GITHUB_RUN_ID:-run}-$(basename "$p")")
   echo "[cybermode] upload $(basename "$p") -> HTTP $code"
   rm -f "$payload"
 done
