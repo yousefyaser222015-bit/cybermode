@@ -124,8 +124,8 @@ def main():
         if sc > 0.45 and time_to_ui is None:
             time_to_ui = el
             print("[bench] %s DESKTOP at t+%ds" % (config, el), flush=True)
-            # two more frames to prove it is stable, then stop
-            for extra in range(2):
+            # a few settled frames after the desktop appears, then stop
+            for extra in range(4):
                 time.sleep(interval)
                 n += 1
                 p2 = os.path.join(out, "frame-%03d.ppm" % n)

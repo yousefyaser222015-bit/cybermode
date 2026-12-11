@@ -1,87 +1,106 @@
-# Cybermode 1.0 (x86_64)
+# Cybermode 1.1 Lite (x86_64)
 
 An OpenHarmony 7.0 based system for x86_64, rebuilt as **Cybermode**: dark identity, its own
-colour scheme, a Cybermode GRUB boot menu, Cybermode wallpapers baked into the system image,
-and Cybermode product identity in the system itself. Built by GitHub Actions into a hybrid
-BIOS + UEFI ISO you can boot in QEMU, or in Limbo x86 PC on Android.
+colour scheme, a Cybermode GRUB boot menu, Cybermode wallpapers baked into the system image, and
+Cybermode product identity in the system itself. Built by GitHub Actions into a hybrid BIOS + UEFI
+ISO you can boot in QEMU.
 
-This repository is a fork of [`dlnraja/harmonyos-x64`](https://github.com/dlnraja/harmonyos-x64)
-(MIT), whose ISO assembly, installer initramfs and QEMU test recipe made this possible. The
-OpenHarmony system images come from the community build
-[`harmony-contrib/ohos-qemu`](https://github.com/harmony-contrib/ohos-qemu) release `v20261204`
-(`openharmony-qemu-x86_64-x86_64_virt-2in1.tar.gz`), OpenHarmony 7.0.0.39 standard system.
+1.1 Lite is the trimmed build: 522 MB of unused app payload removed, the system image compacted,
+and measured boot times.
 
-## What "Cybermode" actually is here
-
-Real changes written into the images, not a mockup:
-
-| Layer | What changed | Where |
+| | 1.0 | 1.1 Lite |
 | --- | --- | --- |
-| Boot menu | Cybermode branding, dark background image, cyan/magenta palette, live entry is the default (nothing is written to disk) | `src/grub/iso-grub.cfg.in`, `assets/grub-bg.png` |
-| Installed bootloader | Cybermode entry names and palette | `src/grub/disk-grub.cfg.in` |
-| Product identity | `const.product.model=CYBERMODE-X64`, `name="Cybermode 1.0"`, `brand=Cybermode`, `manufacturer=Cybermode Project`, software version string | `system.img:/system/etc/param/ohos.para` |
-| Desktop + lock wallpaper | Cybermode dark artwork (1512x1008) replacing the OpenHarmony default | `system.img:/system/etc/wallpaperdefault.jpeg`, `wallpaperlockdefault.jpeg` |
-| Dark mode attempt | `persist.ace.darkmode=true` added to the param set for the ArkUI framework | `system.img:/system/etc/param/ohos.para` |
-| Release marker | `Cybermode 1.0 (x86_64)` with build stamp | `system.img:/system/etc/cybermode-release`, `vendor.img:/etc/cybermode-release` |
-| Medium | ISO volume label `CYBERMODE`, Cybermode `README.txt` | build |
+| ISO | 2,435,530,752 B (2.32 GiB) | 1,932,185,600 B (1.80 GiB) |
+| system.img | 2048 MB (1999 MB used) | 1568 MB (1508 MB used) |
+| payload removed | - | 522 MB |
+| app bundles | 65 | 14 |
+| time to desktop, 2 vCPU / 2048 MB, TCG | 78 s | 44 s |
+| time to desktop, 2 vCPU / 1536 MB, TCG | not tested | 66 s |
+| time to desktop, 2 vCPU / 1024 MB, TCG | - | does not reach it (watchdog hang) |
 
-The Cybermode layer is applied by `scripts/cybermode-apply.sh`, which writes into the ext4
-images with `debugfs` (no mount, no root).
+Boot times are wall clock from power-on to the desktop, measured by screenshotting the VM every
+10 s and stopping when the Cybermode wallpaper is on screen, in QEMU with TCG (no KVM) on a
+GitHub runner. Real hardware or KVM is faster.
 
-## Build
+## What was removed, and why it is safe
 
-GitHub Actions, workflow `kernel-and-iso` (workflow_dispatch). The runner:
+`slim/remove-files.txt` and `slim/remove-dirs.txt` are the exact list; the build also writes
+`cybermode-slim-report.txt` next to the ISO. Removed: 51 app bundles that a desktop demo does not
+need (web engine 144 MB, voice assistant 138 MB, photos, calendar, camera, file manager, contacts,
+messages, phone UI, updater, print/scan, wallpaper extras, sample apps), plus the traditional
+Chinese and colour emoji fonts and the sample audio/notice files.
 
-1. downloads the `ohos-qemu` prebuilt x86_64 images (1.1 GB),
-2. passes the release `bzImage` through unchanged (`kernel/build-kernel-pc.sh`): a rebuilt
-   kernel from a different tree breaks the OpenHarmony 7.0 userspace ABI,
-3. applies the Cybermode layer to `system.img` and `vendor.img`,
-4. assembles the hybrid BIOS/UEFI ISO with GRUB 2 (`scripts/build-iso.sh`),
-5. boots that ISO in QEMU on the runner and captures screenshots over QMP
-   (`scripts/cybermode-boot-shots.sh`),
-6. uploads the ISO as a workflow artifact.
+Every init service is kept. An earlier attempt that disabled 33 service configs made init retry
+the missing services 96 times, which cost more boot time than the services themselves; the
+benchmarks above are with all services enabled.
+
+The system image cannot be compacted in place (`resize2fs -M` cannot move blocks), so the build
+copies the file tree into a smaller filesystem with `rsync -aHAX` as root, preserving ownership
+and SELinux labels, then shrinks that.
 
 ## Run it
 
-QEMU, UEFI firmware, virtio-gpu (this is the exact configuration the build uses to prove
-the boot):
+QEMU, UEFI firmware, virtio-gpu (this is the exact configuration the build uses to prove the boot):
 
 ```bash
-qemu-system-x86_64 -name Cybermode -machine q35 -m 3072 -smp 2 -cpu max \
+qemu-system-x86_64 -name Cybermode -machine q35 -m 2048 -smp 2 -cpu max \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=OVMF_VARS_4M.fd \
-  -drive file=cybermode-1.0-x86_64.iso,media=cdrom,readonly=on \
+  -drive file=cybermode-1.1-lite-x86_64.iso,media=cdrom,readonly=on \
   -device virtio-gpu-pci -device virtio-tablet -device virtio-keyboard \
   -vga none -boot order=d
 ```
 
 On Debian/Ubuntu install `qemu-system-x86` and `ovmf`, and copy
-`/usr/share/OVMF/OVMF_VARS_4M.fd` to the file you pass above.
+`/usr/share/OVMF/OVMF_VARS_4M.fd` to the file you pass above. 1536 MB of guest RAM is enough;
+1024 MB hangs.
 
-Two things matter:
+Two things matter, and both are measured, not assumed:
 
-- **UEFI, not BIOS.** Booting this medium under SeaBIOS with the CD attached as a virtio
-  device never reached the kernel (blank screen, empty serial log). UEFI + the CD on the
-  AHCI controller + `virtio-gpu` is the path that boots.
-- **virtio-gpu.** With a plain VGA adapter OpenHarmony's `foundation` process has no
-  `/dev/dri/renderD128` and the desktop does not come up.
+- **virtio-gpu.** With a plain VGA adapter the kernel in this image has no DRM driver, so
+  `/dev/dri/renderD128` never appears, the render service cannot start and the desktop never
+  comes up (verified with both `-vga std` and `-vga vmware`; the vmware one additionally logs
+  `vmwgfx ... unsupported hypervisor`).
+- **UEFI.** Booting this medium under SeaBIOS with the CD attached as a virtio device never
+  reached the kernel at all.
 
 Limbo x86 PC (Android): its x86 emulator offers only std / cirrus / vmware VGA
-(`virtio-gpu-pci` is in its VGA list for arm/arm64 only), so the desktop most likely will not
-come up there. You can try `-device virtio-gpu-pci` in Limbo's Advanced args field, or use
-Termux with `qemu-system-x86_64`, which is the same path that works on a PC.
+(`virtio-gpu-pci` is in its VGA list for arm/arm64 only, checked in limboemu/limbo
+ArchDefinitions.java), so the desktop will not come up there with the stock graphics options.
+Try `-device virtio-gpu-pci` in Limbo's Advanced args field, or use Termux with
+`qemu-system-x86_64`, which is the same path that works on a PC.
+
+## Cybermode changes that are real
+
+| Layer | What changed | Where |
+| --- | --- | --- |
+| Boot menu | Cybermode branding, dark background image, cyan/magenta palette, live entry is the default, quiet boot | `src/grub/iso-grub.cfg.in`, `assets/grub-bg.png` |
+| Product identity | `const.product.model=CYBERMODE-X64`, `name="Cybermode 1.1 Lite"`, brand, manufacturer, version string | `system.img:/system/etc/param/ohos.para` |
+| Desktop + lock wallpaper | Cybermode dark artwork (1512x1008) | `system.img:/system/etc/wallpaperdefault.jpeg` |
+| Release marker | `Cybermode 1.1 Lite (x86_64)` with build stamp | `system.img:/system/etc/cybermode-release`, `vendor.img:/etc/cybermode-release` |
+| Medium | ISO label `CYBERMODE`, Cybermode `README.txt` | build |
+
+The app chrome colours are still OpenHarmony's defaults: those live in compiled app resources and
+would need those packages rebuilt. `persist.ace.darkmode=true` is set as an attempt; there is no
+evidence it changes the rendering.
+
+## Build
+
+GitHub Actions, workflow `cybermode-build` (workflow_dispatch or a `cybermode-v*` tag). The runner
+downloads the `ohos-qemu` prebuilt x86_64 images, applies the Cybermode layer, applies the slim
+list, compacts the system image, assembles the ISO with GRUB 2, boots it in QEMU to measure time
+to desktop, and uploads the ISO. The images are the community prebuilt ones from
+[`harmony-contrib/ohos-qemu`](https://github.com/harmony-contrib/ohos-qemu) `v20261204`
+(OpenHarmony 7.0.0.39 standard system, x86_64_virt, 2in1). A full OpenHarmony compile from source
+does not fit a hosted runner and is not part of this repository.
+
+This repository is a fork of [`dlnraja/harmonyos-x64`](https://github.com/dlnraja/harmonyos-x64)
+(MIT), whose ISO assembly, installer initramfs and QEMU test recipe made this possible.
 
 ## Status and limits
 
-- Experimental, VM only. The installer erases the disk you select. Do not run it on a PC whose
-  data you care about.
-- The system is OpenHarmony 7.0 standard system for x86_64 (2in1 device profile). Not
-  commercial HarmonyOS, no Google services, no Play Store.
+- Experimental, VM only. The installer erases the disk you select.
+- Not commercial HarmonyOS: no Google services, no Play Store, no AppGallery.
 - Hardware support beyond QEMU/TCG is untested.
-- The full OpenHarmony compile from source is not part of this repository: it needs far more
-  disk than a hosted runner provides. The system images are the community prebuilt ones.
-
-## Licence
-
-Fork content follows the upstream repository's MIT licence (`LICENSE`). OpenHarmony components
-keep their own licences (`NOTICE`, and `NOTICE.txt` inside the images).
+- The remaining weight is OpenHarmony's native library set (about 1.1 GB of `.so` files). Cutting
+  that needs a minimal product rebuild from source, not a hosted runner.

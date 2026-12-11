@@ -129,9 +129,13 @@ jobs:
             /mnt/iso-out/SHA256SUMS
           body: |
             Cybermode 1.1 Lite for x86_64: the same OpenHarmony 7.0 standard-system
-            x86_64_virt base, with 522 MB of unused app payload removed, a compacted
-            system image, the Cybermode identity, dark wallpapers and the Cybermode
-            boot menu.
+            x86_64_virt base, with 522 MB of unused app payload removed (51 bundles), a
+            compacted system image, the Cybermode identity, dark wallpapers and the
+            Cybermode boot menu.
+
+            Measured on a GitHub runner with QEMU/TCG, 2 vCPU: ISO 2.32 GiB -> 1.80 GiB,
+            system image 2048 MB -> 1568 MB, time to desktop 78 s -> 44 s at 2048 MB RAM,
+            66 s at 1536 MB. 1024 MB does not reach the desktop.
 
             Experimental, VMs only. Needs UEFI firmware and a virtio-gpu display adapter;
             with a plain VGA adapter OpenHarmony's compositor has no DRM device and the
