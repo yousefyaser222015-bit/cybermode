@@ -1,25 +1,32 @@
-# OpenHarmony x86_64 install/live ISO (BIOS + UEFI)
-set timeout=10
+# Cybermode 1.0 - x86_64 install/live medium (BIOS + UEFI)
+set timeout=15
 set default=0
 insmod all_video
 insmod gfxterm
+insmod png
+insmod gfxterm_background
 if loadfont unicode ; then terminal_output gfxterm ; fi
 set gfxmode=1280x800,1024x768,auto
+set color_normal=light-gray/black
+set color_highlight=black/cyan
+set menu_color_normal=light-gray/black
+set menu_color_highlight=black/cyan
+background_image /boot/grub/cybermode-bg.png
 
-menuentry "Install OpenHarmony to disk (ERASES the selected disk)" {
-  set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
-  linux /ohos/bzImage rdinit=/inst/install-init console=ttyS0,115200 console=tty0 loglevel=3
-  initrd /ohos/installer.img
-}
-menuentry "Try OpenHarmony live (RAM, nothing written to disk)" {
+menuentry "Cybermode 1.0 - try it live (RAM only, nothing written)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
   linux /ohos/bzImage rdinit=/inst/live-init console=tty0 console=ttyS0,115200 loglevel=4 @OHOS_COMMON@ @LIVE_MOUNTS@
   initrd /ohos/installer.img /ohos/ramdisk.img
 }
-menuentry "Try OpenHarmony live - VM mode (ip=dhcp, for hdc over QEMU user net)" {
+menuentry "Cybermode 1.0 - live, VM mode (ip=dhcp, hdc over QEMU user net)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
   linux /ohos/bzImage rdinit=/inst/live-init console=tty0 console=ttyS0,115200 loglevel=4 ip=dhcp @OHOS_COMMON@ @LIVE_MOUNTS@
   initrd /ohos/installer.img /ohos/ramdisk.img
+}
+menuentry "Cybermode 1.0 - install to disk (ERASES the selected disk)" {
+  set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
+  linux /ohos/bzImage rdinit=/inst/install-init console=ttyS0,115200 console=tty0 loglevel=3
+  initrd /ohos/installer.img
 }
 menuentry "Rescue shell (installer tools)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
