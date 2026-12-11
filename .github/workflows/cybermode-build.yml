@@ -33,7 +33,7 @@ jobs:
       PREBUILT_ASSET: openharmony-qemu-x86_64-x86_64_virt-2in1.tar.gz
       PREBUILT_SHA256: 036366455a1818cf88615aea8edcc8acaeb897d8c4c5cdbbd802c9a0af90e2e9
       CAPTURE_SHOTS: ${{ inputs.capture_screenshots || '1' }}
-      ISO_NAME: cybermode-1.0-x86_64.iso
+      ISO_NAME: cybermode-1.1-lite-x86_64.iso
     steps:
       - name: Free disk space
         run: |
@@ -85,8 +85,8 @@ jobs:
           CYBERMODE_SLIM: "1"
           CYBERMODE_REPACK: "1"
           CYBERMODE_SYSTEM_MB: "1560"
-          CYBERMODE_BENCH: "lite-uefi-virtio:uefi:2048:2:virtio lite-bios-vmware:bios:2048:2:vmware"
-          CYBERMODE_BENCH_MINUTES: "20"
+          CYBERMODE_BENCH: "lite-uefi-virtio:uefi:2048:2:virtio lite-uefi-1536:uefi:1536:2:virtio lite-uefi-1024:uefi:1024:2:virtio lite-bios-std:bios:2048:2:std"
+          CYBERMODE_BENCH_MINUTES: "8"
           CYBERMODE_BENCH_INTERVAL: "10"
           CYBERMODE_BENCH_DIR: /mnt/bench
           CYBERMODE_REF_ISO: /mnt/reference.iso
@@ -102,7 +102,7 @@ jobs:
       - name: Upload the ISO artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cybermode-1.0-x86_64-iso
+          name: cybermode-1.1-lite-x86_64-iso
           path: |
             /mnt/iso-out/*.iso
             /mnt/iso-out/SHA256SUMS
@@ -128,10 +128,13 @@ jobs:
             /mnt/iso-out/cybermode-1.0-x86_64.iso.xz
             /mnt/iso-out/SHA256SUMS
           body: |
-            Cybermode 1.0 for x86_64, built from the OpenHarmony 7.0 standard-system
-            x86_64_virt images (harmony-contrib/ohos-qemu), with the Cybermode identity,
-            dark wallpapers, Cybermode boot menu and Cybermode product params baked in.
+            Cybermode 1.1 Lite for x86_64: the same OpenHarmony 7.0 standard-system
+            x86_64_virt base, with 522 MB of unused app payload removed, a compacted
+            system image, the Cybermode identity, dark wallpapers and the Cybermode
+            boot menu.
 
-            Experimental, VMs only. Boots on BIOS and UEFI. The installer erases the disk you pick.
+            Experimental, VMs only. Needs UEFI firmware and a virtio-gpu display adapter;
+            with a plain VGA adapter OpenHarmony's compositor has no DRM device and the
+            desktop does not come up. The installer erases the disk you pick.
 
-            Download `cybermode-1.0-x86_64.iso.xz`, then: `unxz cybermode-1.0-x86_64.iso.xz`
+            Download `cybermode-1.1-lite-x86_64.iso.xz`, then: `unxz cybermode-1.1-lite-x86_64.iso.xz`
