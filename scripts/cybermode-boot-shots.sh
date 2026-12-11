@@ -128,7 +128,11 @@ REPO=${GITHUB_REPOSITORY:-}
 TOK=""
 if [ -n "$REPO_DIR" ] && [ -f "$REPO_DIR/.git/config" ]; then
   TOK=$(grep -i 'extraheader' "$REPO_DIR/.git/config" | sed -n 's/.*[Bb]asic //p' | tr -d '\r' | head -1)
+  if [ -z "$REPO" ]; then
+    REPO=$(sed -n 's|.*url = https://github.com/||p' "$REPO_DIR/.git/config" | head -1 | sed 's|\.git$||')
+  fi
 fi
+echo "[cybermode] screenshot publish target: repo=${REPO:-none} token=$([ -n "$TOK" ] && echo present || echo missing)"
 if [ -z "$REPO" ] || [ -z "$TOK" ]; then
   echo "[cybermode] no repo credential, screenshots stay on the runner"
   ls -l "$OUT"
