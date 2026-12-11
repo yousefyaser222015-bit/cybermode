@@ -75,7 +75,7 @@ jobs:
         env:
           CYBERMODE_SHOTS_DIR: /mnt/shots
           CYBERMODE_SHOTS_MINUTES: "30"
-          CYBERMODE_SKIP_SHOTS: ${{ (inputs.capture_screenshots == '0') && '1' || '0' }}
+          CYBERMODE_SKIP_SHOTS: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_screenshots == '0' && '1' || '0' }}
         run: |
           set -euo pipefail
           P=$(ls -d /mnt/prebuilt/*x86_64_virt*)
