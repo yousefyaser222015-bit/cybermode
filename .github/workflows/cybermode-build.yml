@@ -74,7 +74,7 @@ jobs:
       - name: Apply the Cybermode layer and assemble the ISO
         env:
           CYBERMODE_SHOTS_DIR: /mnt/shots
-          CYBERMODE_SHOTS_MINUTES: "30"
+          CYBERMODE_SHOTS_MINUTES: ${{ github.event_name == 'workflow_dispatch' && '30' || '2' }}
           CYBERMODE_SKIP_SHOTS: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_screenshots == '0' && '1' || '0' }}
         run: |
           set -euo pipefail
@@ -98,7 +98,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -euo pipefail
-          sudo chown -R "$USER" /mnt/iso-out
+          sudo chown -R "$(id -u):$(id -g)" /mnt/iso-out
           cd /mnt/iso-out
           xz -T0 -6 -k -f "$ISO_NAME"
           ls -la

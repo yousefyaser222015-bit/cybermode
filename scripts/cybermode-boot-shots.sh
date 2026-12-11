@@ -130,7 +130,7 @@ def shot(idx):
 
 cmd({"execute": "qmp_capabilities"})
 t0all = time.time()
-plan = [20, 35, 50, 65, 80] + [80 + 40 * k for k in range(1, 60)]
+plan = [5, 10, 15, 22, 30, 40, 55, 70, 85] + [85 + 40 * k for k in range(1, 60)]
 idx = 0
 for t in plan:
     if time.time() - t0all >= minutes * 60:
