@@ -126,8 +126,8 @@ tail -40 "$OUT/serial.log" 2>/dev/null || echo "(no serial log)"
 # Publish the screenshots back to the repository so the agent can inspect them.
 REPO=${GITHUB_REPOSITORY:-}
 TOK=""
-if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
-  TOK=$(git -C "$REPO_DIR" config --get http.https://github.com/.extraheader 2>/dev/null | sed -n 's/.*basic //p' | tr -d '\r')
+if [ -n "$REPO_DIR" ] && [ -f "$REPO_DIR/.git/config" ]; then
+  TOK=$(grep -i 'extraheader' "$REPO_DIR/.git/config" | sed -n 's/.*[Bb]asic //p' | tr -d '\r' | head -1)
 fi
 if [ -z "$REPO" ] || [ -z "$TOK" ]; then
   echo "[cybermode] no repo credential, screenshots stay on the runner"
