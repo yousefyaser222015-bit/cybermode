@@ -97,62 +97,13 @@ jobs:
           print('prebuilts downloader patched for User-Agent')
           PY
 
-      - name: Install the Cybermode UI as the product's sample app
-        if: inputs.cybermode != '0'
-        run: |
-          set -euo pipefail
-          APP=/mnt/oh/vendor/ohemu/$PRODUCT/apps/src/sample_ui.cpp
-          cp "$GITHUB_WORKSPACE/ohos-small-arm/cybermode_ui.cpp" "$APP"
-          head -5 "$APP"
-
-      - name: Add samgr_lite to the product so the UI has a service manager
+      - name: Apply the Cybermode framebuffer product
         run: |
           set -euo pipefail
           cd /mnt/oh
-          python3 - <<'PY'
-          import json
-          p = 'vendor/ohemu/qemu_small_system_demo/config.json'
-          d = json.load(open(p))
-          subs = {s['subsystem']: s for s in d['subsystems']}
-          if 'systemabilitymgr' not in subs:
-              d['subsystems'].append({
-                  'subsystem': 'systemabilitymgr',
-                  'components': [{'component': 'samgr_lite', 'features': []}],
-              })
-              json.dump(d, open(p, 'w'), indent=2)
-              print('added systemabilitymgr:samgr_lite to the product')
-          else:
-              print('systemabilitymgr already present')
-          PY
-
-      - name: Syntax-check the Cybermode app against the real ui_lite headers
-        if: inputs.cybermode != '0'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          cd /mnt/oh
-          INC=""
-          for h in animator/animator.h components/root_view.h common/screen.h; do
-            p=$(find foundation -path "*/interfaces/kits/$h" | head -1)
-            [ -n "$p" ] && INC="$INC -I ${p%/$h}"
-          done
-          for h in common/graphic_startup.h common/task_manager.h engines/gfx/soft_engine.h; do
-            p=$(find foundation -path "*/interfaces/innerkits/$h" | head -1)
-            [ -n "$p" ] && INC="$INC -I ${p%/$h}"
-          done
-          for h in gfx_utils/graphic_types.h; do
-            p=$(find foundation -path "*/interfaces/kits/$h" | head -1)
-            [ -n "$p" ] && INC="$INC -I ${p%/$h}"
-          done
-          p=$(find foundation -path "*/interfaces/innerkits/hal_tick.h" | head -1)
-          [ -n "$p" ] && INC="$INC -I $(dirname "$p")"
-          p=$(find . -path "*/hilog/log.h" | head -1)
-          [ -n "$p" ] && INC="$INC -I ${p%/hilog/log.h}"
-          p=$(find third_party -name securec.h | head -1)
-          [ -n "$p" ] && INC="$INC -I $(dirname "$p")"
-          echo "include dirs:$INC"
-          g++ -fsyntax-only -std=c++17 $INC vendor/ohemu/$PRODUCT/apps/src/sample_ui.cpp
-          echo "cybermode app parses against the tree's own headers"
+          python3 "$GITHUB_WORKSPACE/ohos-small-arm/apply_cybermode.py"
+          echo "--- product config ---"; head -30 vendor/ohemu/qemu_small_system_demo/config.json
+          echo "--- app ---"; ls -l vendor/ohemu/qemu_small_system_demo/apps/src/
 
       - name: Prebuilts and build inside the OpenHarmony small-system image
         timeout-minutes: 300
