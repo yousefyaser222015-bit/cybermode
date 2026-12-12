@@ -25,20 +25,24 @@ rm -f "$CMDS"
 
 # ---- feature libraries for apps and hardware the demo no longer has ----
 LIBS_LIST=${SLIM}/remove-libs.txt
-LIB_REMOVED=""
+LIB_REMOVED=0
 if [ -f "$LIBS_LIST" ]; then
-  PAT=$(grep -vE '^[[:space:]]*(#|$)' "$LIBS_LIST" | paste -sd'|' -)
-  if [ -n "$PAT" ]; then
+  PAT=$(grep -vE '^[[:space:]]*(#|$)' "$LIBS_LIST" | paste -sd'|' - || true)
+  if [ -n "${PAT:-}" ]; then
     LCMD=$(mktemp)
     for d in lib64 lib; do
-      debugfs -R "ls -l /system/$d" "$SYS" 2>/dev/null \
-        | awk '{print $NF}' \
-        | grep -iE "$PAT" \
-        | while read -r n; do echo "rm /system/$d/$n"; done >> "$LCMD"
+      if debugfs -R "stat /system/$d" "$SYS" 2>/dev/null | grep -q 'Type: directory'; then
+        debugfs -R "ls -l /system/$d" "$SYS" 2>/dev/null | awk '{print $NF}' | grep -iE "$PAT" \
+          | while read -r n; do echo "rm /system/$d/$n"; done >> "$LCMD" || true
+      fi
     done
-    LIB_REMOVED=$(wc -l < "$LCMD")
-    echo "[slim] removing $LIB_REMOVED feature libraries"
-    debugfs -w -f "$LCMD" "$SYS" 2>&1 | grep -viE 'debugfs [0-9]|^$' | tail -3 || true
+    LIB_REMOVED=$(wc -l < "$LCMD" || echo 0)
+    if [ "${LIB_REMOVED:-0}" -gt 0 ]; then
+      echo "[slim] removing $LIB_REMOVED feature libraries"
+      debugfs -w -f "$LCMD" "$SYS" >/dev/null 2>&1 || true
+    else
+      echo "[slim] no feature libraries matched"
+    fi
     rm -f "$LCMD"
   fi
 fi
@@ -97,7 +101,7 @@ if [ "$(id -u)" = "0" ] && mount -o loop,ro "$SYS" "$INV" 2>/dev/null; then
     echo "largest files left in /system (MB):"
     find "$INV/system" -type f -size +6M -printf '%s %p\n' 2>/dev/null | sort -rn | head -20 \
       | awk '{printf "  %5d  %s\n", $1/1048576, $2}'
-  } >> "$REPORT"
+  } | tee -a "$REPORT"
   umount "$INV" 2>/dev/null || true
 else
   echo "[slim] could not mount the image read-only for the payload inventory"

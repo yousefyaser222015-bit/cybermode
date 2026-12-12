@@ -190,12 +190,12 @@ def main():
             if time_to_ui is not None:
                 before = os.path.join(out, "frame-%03d.ppm" % n)
                 for step in range(2):
-                    pointer(cmd, 582, 730)
+                    pointer(cmd, 497, 347)
                     time.sleep(0.4)
-                    pointer(cmd, 582, 730)
+                    pointer(cmd, 497, 347)
                     time.sleep(0.4)
                     click(cmd)
-                    time.sleep(3.0)
+                    time.sleep(5.0)
                 n += 1
                 after = os.path.join(out, "frame-%03d.ppm" % n)
                 cmd({"execute": "screendump", "arguments": {"filename": after}})

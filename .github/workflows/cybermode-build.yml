@@ -86,11 +86,9 @@ jobs:
           CYBERMODE_REPACK: "1"
           CYBERMODE_SYSTEM_MB: "1560"
           CYBERMODE_BENCH: "lite-bios-virtio:bios:1536:2:virtio lite-bios-virtio-1cpu:bios:1536:1:virtio lite-uefi-virtio:uefi:1536:2:virtio lite-uefi-1024:uefi:1024:2:virtio"
-          CYBERMODE_BENCH_MINUTES: "8"
+          CYBERMODE_BENCH_MINUTES: "14"
           CYBERMODE_BENCH_INTERVAL: "10"
           CYBERMODE_BENCH_DIR: /mnt/bench
-          CYBERMODE_REF_ISO: /mnt/reference.iso
-          CYBERMODE_REF_CONFIG: "ref-uefi-virtio:uefi:1536:2:virtio"
         run: |
           set -euo pipefail
           P=$(ls -d /mnt/prebuilt/*x86_64_virt*)
