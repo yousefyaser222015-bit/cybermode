@@ -76,8 +76,7 @@ jobs:
           repo sync -c --no-tags -j 8
           du -sh /mnt/oh; df -h /mnt
 
-      - name: Prebuilts (with the User-Agent patch the Huawei mirror needs)
-        timeout-minutes: 60
+      - name: Patch the prebuilts downloader for the mirror's User-Agent check
         run: |
           set -euo pipefail
           cd /mnt/oh
@@ -97,8 +96,6 @@ jobs:
               open(p, 'w').write(s)
           print('prebuilts downloader patched for User-Agent')
           PY
-          bash build/prebuilts_download.sh --skip-ssl
-          du -sh /mnt/oh/prebuilts
 
       - name: Install the Cybermode UI as the product's sample app
         if: inputs.cybermode != '0'
@@ -137,21 +134,13 @@ jobs:
           g++ -fsyntax-only -std=c++17 $INC vendor/ohemu/$PRODUCT/apps/src/sample_ui.cpp
           echo "cybermode app parses against the tree's own headers"
 
-      - name: Build ${{ env.PRODUCT }}
-        timeout-minutes: 240
+      - name: Prebuilts and build inside the OpenHarmony small-system image
+        timeout-minutes: 300
         run: |
           set -euo pipefail
-          cd /mnt/oh
-          echo "--- prebuilts top level ---"; ls prebuilts 2>/dev/null | head -20 || true
-          GEN=$(find prebuilts -name genconfig -type f 2>/dev/null | head -1)
-          echo "genconfig: ${GEN:-not found in prebuilts}"
-          [ -n "$GEN" ] && export PATH="$(dirname "$GEN"):$PATH"
-          echo "--- build.py entry (lite systems) ---"
-          python3 build.py -p "$PRODUCT@ohemu" 2>&1 | tail -400
-          echo "--- outputs ---"
-          ls -la "out/arm_virt/$PRODUCT" | head -40 || true
-          ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin" || true
-          du -sh "out/arm_virt/$PRODUCT" || true
+          IMG=swr.cn-south-1.myhuaweicloud.com/openharmony-docker/docker_oh_small:3.2
+          docker pull "$IMG"
+          docker run --rm -v /mnt/oh:/home/openharmony -w /home/openharmony -e PRODUCT="$PRODUCT" "$IMG"             bash -lc 'set -e; echo "genconfig: $(command -v genconfig)";               [ -d prebuilts/clang/ohos/linux-x86_64/llvm ] || bash build/prebuilts_download.sh --skip-ssl;               ./build.sh --product-name "$PRODUCT" 2>&1 | tail -400;               echo "--- outputs ---"; ls -la "out/arm_virt/$PRODUCT" | head -40;               ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"; du -sh "out/arm_virt/$PRODUCT"'
 
       - name: Build the boot disk image
         run: |
