@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Drive QEMU input through QMP so a headless run can prove pointer, click and key.
+
+QEMU must be started with `-qmp unix:/tmp/qmp.sock,server,nowait`.
+
+  qmp_input.py move X_FRAC Y_FRAC     absolute pointer, 0.0-1.0
+  qmp_input.py click                  left button press and release
+  qmp_input.py key QCODE              one key press and release, e.g. 2 or esc
+"""
+import json
+import socket
+import sys
+import time
+
+SOCK = "/tmp/qmp.sock"
+
+
+def connect():
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
+    s.connect(SOCK)
+    read_reply(s)
+    s.sendall(json.dumps({"execute": "qmp_capabilities"}).encode() + b"\n")
+    read_reply(s)
+    return s
+
+
+def read_reply(s):
+    buf = b""
+    while b"\n" not in buf:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def send(s, obj):
+    s.sendall(json.dumps(obj).encode() + b"\n")
+    return read_reply(s)
+
+
+def move(s, fx, fy):
+    ev = [
+        {"type": "abs", "data": {"axis": "x", "value": int(max(0.0, min(1.0, fx)) * 0x7FFF)}},
+        {"type": "abs", "data": {"axis": "y", "value": int(max(0.0, min(1.0, fy)) * 0x7FFF)}},
+    ]
+    send(s, {"execute": "input-send-event", "arguments": {"events": ev}})
+
+
+def button(s, down):
+    send(s, {"execute": "input-send-event",
+             "arguments": {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]}})
+
+
+def key(s, qcode):
+    for down in (True, False):
+        send(s, {"execute": "input-send-event",
+                 "arguments": {"events": [
+                     {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]}})
+        time.sleep(0.1)
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    s = connect()
+    if cmd == "move":
+        move(s, float(sys.argv[2]), float(sys.argv[3]))
+    elif cmd == "click":
+        button(s, True)
+        time.sleep(0.2)
+        button(s, False)
+    elif cmd == "key":
+        key(s, sys.argv[2])
+    else:
+        print(__doc__)
+        s.close()
+        return 1
+    s.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

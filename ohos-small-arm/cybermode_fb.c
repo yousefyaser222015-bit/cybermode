@@ -1,21 +1,25 @@
 /*
- * Cybermode framebuffer UI for OpenHarmony LiteOS-A on QEMU ARM (board arm_virt).
+ * Cybermode desktop for OpenHarmony LiteOS-A on QEMU ARM (board arm_virt).
  *
- * No OpenHarmony graphics framework, no service manager, no window manager:
- * this opens /dev/fb0 (registered by device/qemu/drivers/virtio/virtgpu.c via
- * fb_register), maps the virtio-gpu scanout with mmap, and writes pixels. The
- * driver refreshes the host every GPU_DFT_RATE ms with a timer, so a plain
- * memory write is enough to change what QEMU shows.
+ * No OpenHarmony graphics framework and no service manager: the app opens /dev/fb0
+ * (registered by device/qemu/drivers/virtio/virtgpu.c through fb_register), maps the
+ * virtio-gpu scanout, and draws every frame itself. Input is read from the HDF input
+ * event node the virtio-tablet driver creates (/dev/hdf/eventN, with /dev/hdf/
+ * hdf_input_eventN as the service name), parsed as evdev-style records, and turned
+ * into a pointer, clicks and keys.
  *
- * Pixel format is the virtio-gpu B8G8R8X8 little-endian word, so the uint32 we
- * store as 0x00RRGGBB lands in memory as B,G,R,0.
+ * The scanout is R,G,B,X in memory, so a colour defined as 0x00RRGGBB is stored with
+ * its red and blue bytes swapped.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define FB_PATH "/dev/fb0"
@@ -28,18 +32,53 @@
 /* palette, 0x00RRGGBB */
 #define C_BG 0x00070B10u
 #define C_PANEL 0x00101A24u
+#define C_PANEL_HI 0x00182A38u
 #define C_EDGE 0x001E3A4Au
 #define C_ACCENT 0x0019D2C8u
 #define C_DIM 0x002A4553u
 #define C_TEXT 0x00CFE9E6u
 #define C_MUTED 0x006C8B96u
+#define C_WARN 0x00E0A030u
+
+#define TILE_COUNT 4
+#define TASKBAR_Y 432
+#define TASKBAR_H 48
+
+struct Rect {
+    int x;
+    int y;
+    int w;
+    int h;
+};
 
 static uint32_t *g_fb = NULL;
+static volatile int g_ptrX = WIDTH / 2;
+static volatile int g_ptrY = HEIGHT / 2;
+static volatile int g_ptrSeen = 0;
+static volatile int g_clickX = -1;
+static volatile int g_clickY = -1;
+static volatile int g_clicks = 0;
+static volatile int g_keys = 0;
+static volatile int g_lastKey = 0;
+static volatile int g_events = 0;
+static volatile int g_inputFd = -1;
+static char g_inputName[64] = "none";
+
+static const char *kTileNames[TILE_COUNT] = {"DISPLAY", "KERNEL", "INPUT", "CLOCK"};
+static const char *kTileValues[TILE_COUNT] = {"FB0 960X480", "LITEOS-A", "VIRTIO", "LOCAL"};
+
+/* ---------- drawing ---------- */
+
+static uint32_t Swap(uint32_t c)
+{
+    return ((c & 0xFFu) << 16) | (c & 0xFF00u) | ((c >> 16) & 0xFFu);
+}
 
 static void FillRect(int x, int y, int w, int h, uint32_t color)
 {
     int i;
     int j;
+    uint32_t px = Swap(color);
     for (j = y; j < y + h; j++) {
         if (j < 0 || j >= HEIGHT) {
             continue;
@@ -49,13 +88,19 @@ static void FillRect(int x, int y, int w, int h, uint32_t color)
             if (i < 0 || i >= WIDTH) {
                 continue;
             }
-            /* the scanout is R,G,B,X in memory: swap the red and blue bytes */
-            row[i] = ((color & 0xFFu) << 16) | (color & 0xFF00u) | ((color >> 16) & 0xFFu);
+            row[i] = px;
         }
     }
 }
 
-/* 5x7 block font, low 5 bits per row, bit 4 leftmost */
+static void StrokeRect(int x, int y, int w, int h, uint32_t color)
+{
+    FillRect(x, y, w, 1, color);
+    FillRect(x, y + h - 1, w, 1, color);
+    FillRect(x, y, 1, h, color);
+    FillRect(x + w - 1, y, 1, h, color);
+}
+
 struct Glyph {
     char c;
     uint8_t rows[7];
@@ -103,7 +148,9 @@ static const struct Glyph kGlyphs[] = {
     {'.', {0, 0, 0, 0, 0, 0x0C, 0x0C}},
     {':', {0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0}},
     {'/', {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10}},
-    {'%', {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03}},
+    {'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}},
+    {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}},
+    {'#', {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A}},
 };
 
 static const uint8_t *Glyph(char c)
@@ -117,7 +164,7 @@ static const uint8_t *Glyph(char c)
             return kGlyphs[i].rows;
         }
     }
-    return kGlyphs[36].rows; /* space */
+    return kGlyphs[36].rows;
 }
 
 static int TextWidth(const char *s, int scale, int gap)
@@ -132,7 +179,8 @@ static int TextWidth(const char *s, int scale, int gap)
 static void DrawText(const char *s, int x, int y, int scale, int gap, uint32_t color)
 {
     int cx = x;
-    for (const char *p = s; *p != '\0'; p++) {
+    const char *p;
+    for (p = s; *p != '\0'; p++) {
         const uint8_t *rows = Glyph(*p);
         int r;
         int c;
@@ -147,96 +195,323 @@ static void DrawText(const char *s, int x, int y, int scale, int gap, uint32_t c
     }
 }
 
-static void Tile(int x, int y, int w, int h, const char *label, const char *value)
+static void DrawTextRight(const char *s, int right, int y, int scale, int gap, uint32_t color)
 {
-    FillRect(x, y, w, h, C_PANEL);
-    FillRect(x, y, 3, h, C_ACCENT);
-    FillRect(x + w - 1, y, 1, h, C_EDGE);
-    FillRect(x, y + h - 1, w, 1, C_EDGE);
-    DrawText(label, x + 16, y + 16, 2, 3, C_MUTED);
-    DrawText(value, x + 16, y + 52, 3, 4, C_TEXT);
+    DrawText(s, right - TextWidth(s, scale, gap), y, scale, gap, color);
 }
 
-static void DrawFrame(int tick)
+static void DrawPointer(int x, int y)
 {
     int i;
-    /* background and top rule */
+    for (i = 0; i < 12; i++) {
+        FillRect(x, y + i, 1 + i / 2, 1, C_ACCENT);
+    }
+    for (i = 0; i < 6; i++) {
+        FillRect(x + i, y + 11 - i / 2, 1, 1, C_ACCENT);
+    }
+    FillRect(x, y, 2, 2, C_TEXT);
+}
+
+/* ---------- state ---------- */
+
+static int g_screen = 0; /* 0 = desktop, 1..4 = tile screen */
+static int g_selected = -1;
+static int g_hover = -1;
+
+static struct Rect TileRect(int i)
+{
+    struct Rect r;
+    int tileW = 200;
+    int gap = 20;
+    int x0 = (WIDTH - (TILE_COUNT * tileW + (TILE_COUNT - 1) * gap)) / 2;
+    r.x = x0 + i * (tileW + gap);
+    r.y = 150;
+    r.w = tileW;
+    r.h = 120;
+    return r;
+}
+
+static int InRect(const struct Rect *r, int x, int y)
+{
+    return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
+static struct Rect BackRect(void)
+{
+    struct Rect r = {24, 60, 110, 34};
+    return r;
+}
+
+static void ClockText(char *buf, size_t len)
+{
+    time_t now = time(NULL);
+    if (now > 1600000000) {
+        struct tm tmv;
+        struct tm *t = localtime_r(&now, &tmv);
+        if (t != NULL) {
+            snprintf(buf, len, "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
+            return;
+        }
+    }
+    snprintf(buf, len, "T+%05lus", (unsigned long)now);
+}
+
+static void DrawDesktop(void)
+{
+    char line[64];
+    int i;
+
     FillRect(0, 0, WIDTH, HEIGHT, C_BG);
-    FillRect(24, 34, WIDTH - 48, 2, C_DIM);
 
-    /* wordmark */
-    {
-        const char *name = "CYBERMODE";
-        int wmW = TextWidth(name, 6, 8);
-        int x = (WIDTH - wmW) / 2;
-        DrawText(name, x, 62, 6, 8, C_ACCENT);
-        FillRect(x, 62 + 7 * 6 + 10, wmW, 2, C_ACCENT);
-        DrawText("LITEOS-A DIRECT FRAMEBUFFER", (WIDTH - TextWidth("LITEOS-A DIRECT FRAMEBUFFER", 2, 3)) / 2,
-                 62 + 7 * 6 + 26, 2, 3, C_MUTED);
+    /* header */
+    DrawText("CYBERMODE", 24, 22, 4, 6, C_ACCENT);
+    ClockText(line, sizeof(line));
+    DrawTextRight(line, WIDTH - 24, 26, 4, 5, C_TEXT);
+    FillRect(24, 58, WIDTH - 48, 2, C_DIM);
+
+    /* launcher row */
+    for (i = 0; i < TILE_COUNT; i++) {
+        struct Rect r = TileRect(i);
+        int active = (i == g_hover);
+        FillRect(r.x, r.y, r.w, r.h, active ? C_PANEL_HI : C_PANEL);
+        FillRect(r.x, r.y, 3, r.h, (i == g_selected) ? C_ACCENT : C_EDGE);
+        StrokeRect(r.x, r.y, r.w, r.h, (i == g_selected) ? C_ACCENT : C_EDGE);
+        DrawText(kTileNames[i], r.x + 16, r.y + 18, 2, 3, C_MUTED);
+        DrawText(kTileValues[i], r.x + 16, r.y + 52, 3, 4, C_TEXT);
+        snprintf(line, sizeof(line), "#%d", i + 1);
+        DrawTextRight(line, r.x + r.w - 12, r.y + 18, 2, 3, C_DIM);
     }
 
-    /* four tiles */
-    {
-        const int tileW = 210;
-        const int tileH = 140;
-        const int gapX = 18;
-        const int y = 180;
-        int x0 = (WIDTH - (4 * tileW + 3 * gapX)) / 2;
-        Tile(x0 + 0 * (tileW + gapX), y, tileW, tileH, "DISPLAY", "960X480");
-        Tile(x0 + 1 * (tileW + gapX), y, tileW, tileH, "KERNEL", "LITEOS-A");
-        char frameVal[8];
-        int fv = tick % 1000;
-        int fd2 = 0;
-        char fdg[4];
-        if (fv == 0) {
-            fdg[fd2++] = '0';
-        }
-        while (fv > 0) {
-            fdg[fd2++] = (char)('0' + fv % 10);
-            fv /= 10;
-        }
-        int k = 0;
-        while (fd2 > 0) {
-            frameVal[k++] = fdg[--fd2];
-        }
-        frameVal[k] = '\0';
-        Tile(x0 + 2 * (tileW + gapX), y, tileW, tileH, "FRAME", frameVal);
-        Tile(x0 + 3 * (tileW + gapX), y, tileW, tileH, "INPUT", "NONE");
-    }
+    DrawText("CLICK A TILE OR PRESS 1-4", 24, 300, 2, 3, C_MUTED);
 
-    /* footer with a live counter and the scanner */
-    FillRect(24, 404, WIDTH - 48, 1, C_DIM);
-    {
-        char buf[64];
-        int n = 0;
-        const char *prefix = "FRAME ";
-        while (prefix[n] != '\0') {
-            buf[n] = prefix[n];
-            n++;
+    /* taskbar */
+    FillRect(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_PANEL);
+    FillRect(0, TASKBAR_Y, WIDTH, 1, C_EDGE);
+    snprintf(line, sizeof(line), "INPUT %s", g_inputFd >= 0 ? g_inputName : "NONE");
+    DrawText(line, 16, TASKBAR_Y + 10, 2, 3, g_inputFd >= 0 ? C_TEXT : C_WARN);
+    snprintf(line, sizeof(line), "X%03d Y%03d", g_ptrX, g_ptrY);
+    DrawText(line, 16, TASKBAR_Y + 28, 2, 3, C_MUTED);
+    snprintf(line, sizeof(line), "EV %d  CLICK %d  KEY %d", g_events, g_clicks, g_keys);
+    DrawText(line, 300, TASKBAR_Y + 10, 2, 3, C_MUTED);
+    snprintf(line, sizeof(line), "SCREEN %s", g_screen == 0 ? "DESKTOP" : kTileNames[g_screen - 1]);
+    DrawText(line, 300, TASKBAR_Y + 28, 2, 3, C_MUTED);
+    DrawTextRight("CYBERMODE 0.3", WIDTH - 16, TASKBAR_Y + 18, 2, 3, C_DIM);
+}
+
+static void DrawTileScreen(int which)
+{
+    char line[64];
+    struct Rect back = BackRect();
+    int i;
+
+    FillRect(0, 0, WIDTH, HEIGHT, C_BG);
+    FillRect(back.x, back.y, back.w, back.h, C_PANEL);
+    StrokeRect(back.x, back.y, back.w, back.h, C_ACCENT);
+    DrawText("< BACK", back.x + 14, back.y + 10, 2, 3, C_TEXT);
+
+    DrawText(kTileNames[which], 160, 62, 5, 7, C_ACCENT);
+    FillRect(160, 62 + 7 * 5 + 10, TextWidth(kTileNames[which], 5, 7), 2, C_ACCENT);
+
+    for (i = 0; i < 4; i++) {
+        int y = 140 + i * 46;
+        FillRect(160, y, WIDTH - 320, 1, C_DIM);
+        switch (which) {
+            case 0:
+                snprintf(line, sizeof(line), "%s",
+                         i == 0 ? "DEVICE /DEV/FB0 VIA VIRTIO-GPU" :
+                         i == 1 ? "MAP 960X480X32 UNCACHED" :
+                         i == 2 ? "DRIVER REFRESHES HOST ON A TIMER" :
+                                  "NO FRAMEWORK, NO COMPOSITOR");
+                break;
+            case 1:
+                snprintf(line, sizeof(line), "%s",
+                         i == 0 ? "KERNEL HUAWEI LITEOS-A" :
+                         i == 1 ? "PRODUCT QEMU_SMALL_SYSTEM_DEMO" :
+                         i == 2 ? "BOARD ARM_VIRT CORTEX-A7" :
+                                  "IMAGE 1.2MB KERNEL + 20MB ROOTFS");
+                break;
+            case 2:
+                snprintf(line, sizeof(line), "%s",
+                         i == 0 ? "VIRTIO-TABLET AND VIRTIO-KEYBOARD" :
+                         i == 1 ? "HDF INPUT EVENT NODE READ DIRECTLY" :
+                         i == 2 ? "POINTER HIT-TESTS OUR OWN RECTS" :
+                                  "NO SERVICE MANAGER IN THE PATH");
+                break;
+            default:
+                snprintf(line, sizeof(line), "%s",
+                         i == 0 ? "CLOCK FROM THE GUEST CLOCK" :
+                         i == 1 ? "FALLS BACK TO UPTIME IF UNSET" :
+                         i == 2 ? "DRAWN WITH OUR 5X7 BLOCK FONT" :
+                                  "EVERY FRAME IS A FULL REDRAW");
+                break;
         }
-        int v = tick;
-        char digits[12];
-        int d = 0;
-        if (v == 0) {
-            digits[d++] = '0';
-        }
-        while (v > 0) {
-            digits[d++] = (char)('0' + v % 10);
-            v /= 10;
-        }
-        while (d > 0) {
-            buf[n++] = digits[--d];
-        }
-        buf[n] = '\0';
-        DrawText(buf, 24, 420, 2, 3, C_MUTED);
+        DrawText(line, 160, y + 14, 2, 3, C_TEXT);
     }
-    {
-        int x = 24 + ((tick * 7) % (WIDTH - 60));
-        FillRect(x, 452, 12, 6, C_ACCENT);
-        FillRect(24, 452, WIDTH - 48, 1, C_EDGE);
-        for (i = 0; i < 4; i++) {
-            FillRect(24 + i * ((WIDTH - 48) / 4), 458, 2, 2, C_DIM);
+    ClockText(line, sizeof(line));
+    DrawTextRight(line, WIDTH - 24, 26, 3, 4, C_TEXT);
+}
+
+static void DrawFrame(void)
+{
+    if (g_screen == 0) {
+        DrawDesktop();
+    } else {
+        DrawTileScreen(g_screen - 1);
+    }
+    DrawPointer(g_ptrX, g_ptrY);
+}
+
+/* ---------- input ---------- */
+
+/* evdev-style record as the HDF input driver emits it on 32-bit: two 32-bit time
+ * fields, type, code, value. 16 bytes. */
+struct InputEventRec {
+    int32_t sec;
+    int32_t usec;
+    uint16_t type;
+    uint16_t code;
+    int32_t value;
+};
+
+#define EV_SYN 0x00
+#define EV_KEY 0x01
+#define EV_ABS 0x03
+#define EV_REL 0x02
+#define ABS_X 0x00
+#define ABS_Y 0x01
+#define REL_X 0x00
+#define REL_Y 0x01
+#define BTN_LEFT 0x110
+#define BTN_TOUCH 0x14a
+#define ABS_MT_POSITION_X 0x35
+#define ABS_MT_POSITION_Y 0x36
+
+static void HandleEvent(uint16_t type, uint16_t code, int32_t value)
+{
+    g_events++;
+    if (type == EV_ABS) {
+        if (code == ABS_X || code == ABS_MT_POSITION_X) {
+            g_ptrX = (int)((int64_t)value * WIDTH / 32767);
+            if (g_ptrX < 0) {
+                g_ptrX = 0;
+            }
+            if (g_ptrX > WIDTH - 1) {
+                g_ptrX = WIDTH - 1;
+            }
+            g_ptrSeen = 1;
+        } else if (code == ABS_Y || code == ABS_MT_POSITION_Y) {
+            g_ptrY = (int)((int64_t)value * HEIGHT / 32767);
+            if (g_ptrY < 0) {
+                g_ptrY = 0;
+            }
+            if (g_ptrY > HEIGHT - 1) {
+                g_ptrY = HEIGHT - 1;
+            }
+            g_ptrSeen = 1;
         }
+    } else if (type == EV_REL) {
+        if (code == REL_X) {
+            g_ptrX += value;
+        } else if (code == REL_Y) {
+            g_ptrY += value;
+        }
+        if (g_ptrX < 0) {
+            g_ptrX = 0;
+        }
+        if (g_ptrX > WIDTH - 1) {
+            g_ptrX = WIDTH - 1;
+        }
+        if (g_ptrY < 0) {
+            g_ptrY = 0;
+        }
+        if (g_ptrY > HEIGHT - 1) {
+            g_ptrY = HEIGHT - 1;
+        }
+        g_ptrSeen = 1;
+    } else if (type == EV_KEY) {
+        if ((code == BTN_LEFT || code == BTN_TOUCH) && value == 1) {
+            g_clickX = g_ptrX;
+            g_clickY = g_ptrY;
+            g_clicks++;
+        } else if (code < 0x100 && value == 1) {
+            g_lastKey = code;
+            g_keys++;
+        }
+    }
+}
+
+static void *InputThread(void *arg)
+{
+    static const char *kPaths[] = {
+        "/dev/hdf/event2", "/dev/hdf/event3", "/dev/hdf/event1", "/dev/hdf/event0",
+        "/dev/input/event0", "/dev/input/event1",
+    };
+    struct InputEventRec evs[16];
+    size_t i;
+
+    (void)arg;
+    for (i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]); i++) {
+        int fd = open(kPaths[i], O_RDONLY);
+        if (fd < 0) {
+            continue;
+        }
+        snprintf(g_inputName, sizeof(g_inputName), "%s", kPaths[i] + 6);
+        g_inputFd = fd;
+        printf("cybermode: input %s opened\n", kPaths[i]);
+        for (;;) {
+            ssize_t n = read(fd, evs, sizeof(evs));
+            if (n <= 0) {
+                usleep(10 * 1000);
+                continue;
+            }
+            ssize_t cnt = n / (ssize_t)sizeof(struct InputEventRec);
+            ssize_t k;
+            for (k = 0; k < cnt; k++) {
+                if (g_events < 40) {
+                    printf("cybermode: ev t=%u c=%u v=%d\n",
+                           evs[k].type, evs[k].code, evs[k].value);
+                }
+                HandleEvent(evs[k].type, evs[k].code, evs[k].value);
+            }
+        }
+    }
+    printf("cybermode: no input device node found\n");
+    return NULL;
+}
+
+/* ---------- click handling ---------- */
+
+static void HandleClick(int x, int y)
+{
+    int i;
+    if (g_screen == 0) {
+        for (i = 0; i < TILE_COUNT; i++) {
+            struct Rect r = TileRect(i);
+            if (InRect(&r, x, y)) {
+                g_selected = i;
+                g_screen = i + 1;
+                printf("cybermode: open %s\n", kTileNames[i]);
+                return;
+            }
+        }
+    } else {
+        struct Rect back = BackRect();
+        if (InRect(&back, x, y)) {
+            printf("cybermode: back to desktop\n");
+            g_screen = 0;
+        }
+    }
+}
+
+static void HandleKey(int code)
+{
+    if (code >= 2 && code <= 5 && g_screen == 0) { /* 1..4 */
+        g_selected = code - 2;
+        g_screen = code - 1;
+        printf("cybermode: key opens %s\n", kTileNames[code - 2]);
+    } else if (code == 1 || code == 158) { /* ESC or BACK */
+        g_screen = 0;
+        printf("cybermode: key back\n");
     }
 }
 
@@ -254,15 +529,45 @@ int main(void)
         return 1;
     }
     g_fb = (uint32_t *)map;
-    printf("cybermode: /dev/fb0 mapped at %p, %dx%d, %d bpp\n", map, WIDTH, HEIGHT, BPP * 8);
+    printf("cybermode: /dev/fb0 mapped at %p, %dx%d\n", map, WIDTH, HEIGHT);
+
+    pthread_t th;
+    pthread_create(&th, NULL, InputThread, NULL);
 
     int tick = 0;
+    int lastClicks = 0;
+    int lastKeys = 0;
+    int lastHover = -2;
     for (;;) {
-        DrawFrame(tick++);
-        if ((tick % 20) == 0) {
-            printf("cybermode: frame %d\n", tick);
+        int hover = -1;
+        int i;
+        if (g_screen == 0) {
+            for (i = 0; i < TILE_COUNT; i++) {
+                struct Rect r = TileRect(i);
+                if (InRect(&r, g_ptrX, g_ptrY)) {
+                    hover = i;
+                }
+            }
         }
-        usleep(120 * 1000);
+        if (hover != lastHover) {
+            lastHover = hover;
+            g_hover = hover;
+        }
+        if (g_clicks != lastClicks) {
+            lastClicks = g_clicks;
+            HandleClick(g_clickX, g_clickY);
+        }
+        if (g_keys != lastKeys) {
+            lastKeys = g_keys;
+            HandleKey(g_lastKey);
+        }
+        DrawFrame();
+        if ((tick % 20) == 0) {
+            printf("cybermode: frame %d ptr %d,%d ev %d clicks %d keys %d screen %d\n",
+                   tick, g_ptrX, g_ptrY, g_events, g_clicks, g_keys, g_screen);
+        }
+        tick++;
+        usleep(60 * 1000);
     }
     return 0;
 }
