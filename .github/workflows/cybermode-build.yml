@@ -133,8 +133,8 @@ jobs:
             compacted system image, the Cybermode identity, dark wallpapers and the
             Cybermode boot menu.
 
-            Measured on a GitHub runner with QEMU/TCG, 2 vCPU: ISO 2.32 GiB -> about 1.85 GiB,
-            system image 2048 MB -> about 1560 MB, time to desktop 78 s -> 33-44 s at 2048 MB RAM,
+            Measured on a GitHub runner with QEMU/TCG, 2 vCPU: ISO 2.32 GiB -> 1.80 GiB,
+            system image 2048 MB -> 1568 MB, time to desktop 77 s -> 33 s at 2048 MB RAM,
             66 s at 1536 MB. 1024 MB does not reach the desktop.
 
             Experimental, VMs only. Needs UEFI firmware and a virtio-gpu display adapter;

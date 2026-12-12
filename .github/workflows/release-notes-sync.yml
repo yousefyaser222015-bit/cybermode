@@ -1,0 +1,37 @@
+name: Sync the release notes
+
+on:
+  push:
+    paths:
+      - 'release-notes/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch the release body from release-notes/<tag>.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          api = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY']
+          hdrs = {'Authorization': 'token ' + os.environ['GH_TOKEN'],
+                  'Accept': 'application/vnd.github+json',
+                  'Content-Type': 'application/json'}
+          for p in sorted(pathlib.Path('release-notes').glob('*.md')):
+              tag = p.stem
+              req = urllib.request.Request(api + '/releases/tags/' + tag,
+                  data=json.dumps({'body': p.read_text()}).encode(), headers=hdrs, method='PATCH')
+              try:
+                  r = urllib.request.urlopen(req)
+                  print(tag, r.status)
+              except Exception as e:
+                  print(tag, 'skipped', e)
+          PY
