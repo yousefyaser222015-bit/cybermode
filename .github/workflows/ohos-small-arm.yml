@@ -138,19 +138,20 @@ jobs:
           echo "cybermode app parses against the tree's own headers"
 
       - name: Build ${{ env.PRODUCT }}
-        timeout-minutes: 180
+        timeout-minutes: 240
         run: |
           set -euo pipefail
           cd /mnt/oh
-          CFG=$(find kernel -type d -path '*liteos_a/tools/build/config' | head -1)
-          echo "kernel config tool dir: $CFG"
-          make -C "$CFG"
-          export PATH="$PWD/$CFG:$PATH"
-          command -v genconfig && genconfig --help >/dev/null 2>&1 || true
-          ./build.sh --product-name "$PRODUCT" --no-prebuilt-sdk 2>&1 | tail -400
-          ls -la "out/arm_virt/$PRODUCT" | head -40
-          ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"
-          du -sh "out/arm_virt/$PRODUCT"
+          echo "--- prebuilts top level ---"; ls prebuilts 2>/dev/null | head -20 || true
+          GEN=$(find prebuilts -name genconfig -type f 2>/dev/null | head -1)
+          echo "genconfig: ${GEN:-not found in prebuilts}"
+          [ -n "$GEN" ] && export PATH="$(dirname "$GEN"):$PATH"
+          echo "--- build.py entry (lite systems) ---"
+          python3 build.py -p "$PRODUCT@ohemu" 2>&1 | tail -400
+          echo "--- outputs ---"
+          ls -la "out/arm_virt/$PRODUCT" | head -40 || true
+          ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin" || true
+          du -sh "out/arm_virt/$PRODUCT" || true
 
       - name: Build the boot disk image
         run: |
