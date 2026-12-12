@@ -1,0 +1,190 @@
+name: ohos-small-arm
+
+on:
+  workflow_dispatch:
+    inputs:
+      cybermode:
+        description: "Swap in the Cybermode UI app (1/0)"
+        required: true
+        default: "1"
+      publish_release:
+        description: "Publish the image as a release asset (1/0)"
+        required: true
+        default: "1"
+      release_tag:
+        description: "Release tag to publish to"
+        required: true
+        default: "ohos-small-arm-v1"
+  push:
+    tags:
+      - "ohos-small-arm-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ohos-small-arm-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OH_BRANCH: OpenHarmony-5.0.3-Release
+  PRODUCT: qemu_small_system_demo
+
+jobs:
+  build:
+    name: Build OpenHarmony small system for QEMU ARM and capture the display
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                      /opt/hostedtoolcache /usr/share/swift /usr/local/lib/node_modules \
+                      /usr/local/share/powershell /usr/local/share/boost || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Host packages
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 python3-pip git curl unzip rsync cpio file \
+            mtools dosfstools qemu-system-arm python3-pil
+          qemu-system-arm --version
+
+      - uses: actions/checkout@v4
+
+      - name: Install repo
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o "$HOME/bin/repo" https://storage.googleapis.com/git-repo-downloads/repo
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.name "cybermode-ci"
+          git config --global user.email "cybermode-ci@users.noreply.github.com"
+
+      - name: Sync OpenHarmony ${{ env.OH_BRANCH }}
+        timeout-minutes: 90
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /mnt/oh && sudo chown "$USER" /mnt/oh
+          cd /mnt/oh
+          repo init -u https://gitcode.com/openharmony/manifest.git -b "$OH_BRANCH" --no-repo-verify --depth=1
+          repo sync -c --no-tags -j 8
+          du -sh /mnt/oh; df -h /mnt
+
+      - name: Prebuilts (with the User-Agent patch the Huawei mirror needs)
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          cd /mnt/oh
+          python3 - <<'PY'
+          p = 'build/prebuilts_download.py'
+          s = open(p).read()
+          if '_UA_OPEN' not in s:
+              s = s.replace("def _uncompress(",
+                  "_UA_OPEN = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)'}\n\n\n"
+                  "def _urlopen(url):\n"
+                  "    return urlopen(Request(url, headers=_UA_OPEN))\n\n\n"
+                  "def _uncompress(", 1)
+              s = s.replace("response = urlopen(url)", "response = _urlopen(url)")
+              s = s.replace("urlopen(url)", "_urlopen(url)")
+              s = s.replace("from urllib.request import urlopen",
+                            "from urllib.request import urlopen, Request")
+              open(p, 'w').write(s)
+          print('prebuilts downloader patched for User-Agent')
+          PY
+          bash build/prebuilts_download.sh --skip-ssl
+          du -sh /mnt/oh/prebuilts
+
+      - name: Install the Cybermode UI as the product's sample app
+        if: inputs.cybermode != '0'
+        run: |
+          set -euo pipefail
+          APP=/mnt/oh/vendor/ohemu/$PRODUCT/apps/src/sample_ui.cpp
+          cp "$GITHUB_WORKSPACE/ohos-small-arm/cybermode_ui.cpp" "$APP"
+          head -5 "$APP"
+
+      - name: Build ${{ env.PRODUCT }}
+        timeout-minutes: 180
+        run: |
+          set -euo pipefail
+          cd /mnt/oh
+          ./build.sh --product-name "$PRODUCT" 2>&1 | tail -300
+          ls -la "out/arm_virt/$PRODUCT" | head -40
+          ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"
+          du -sh "out/arm_virt/$PRODUCT"
+
+      - name: Build the boot disk image
+        run: |
+          set -euo pipefail
+          cd /mnt/oh
+          python3 -m pip install --quiet pyfatfs
+          D="out/arm_virt/$PRODUCT"
+          ROOTFS="$D/rootfs"; USERFS="$D/userfs"
+          [ -d "$ROOTFS" ] || ROOTFS=$(find out -maxdepth 4 -type d -name rootfs | head -1)
+          [ -d "$USERFS" ] || USERFS=$(find out -maxdepth 4 -type d -name userfs | head -1)
+          echo "rootfs=$ROOTFS userfs=$USERFS"
+          python3 "$GITHUB_WORKSPACE/ohos-small-arm/mkimg.py" out/smallmmc.img "$ROOTFS" "$USERFS"
+          ls -l out/smallmmc.img "$D/OHOS_Image.bin"
+          cp "$D/OHOS_Image.bin" out/OHOS_Image.bin
+
+      - name: Boot in QEMU ARM and capture the display
+        timeout-minutes: 20
+        run: |
+          set -uo pipefail
+          cp "$GITHUB_WORKSPACE/ohos-small-arm/vnccap.py" /mnt/vnccap.py
+          bash "$GITHUB_WORKSPACE/ohos-small-arm/boot-and-shoot.sh" /mnt/oh /mnt/shots "$PRODUCT" || true
+          ls -l /mnt/shots || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ohos-small-arm-qemu
+          path: |
+            /mnt/oh/out/OHOS_Image.bin
+            /mnt/oh/out/smallmmc.img
+            /mnt/shots/*
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Compress the image for release
+        if: inputs.publish_release != '0' || startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          cd /mnt/oh/out
+          xz -T0 -6 -k -f smallmmc.img
+          sha256sum OHOS_Image.bin smallmmc.img.xz > SHA256SUMS
+          ls -l
+
+      - name: Publish the release
+        if: inputs.publish_release != '0' || startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: OpenHarmony small system on QEMU ARM (${{ inputs.release_tag || github.ref_name }})
+          body: |
+            OpenHarmony small system (`qemu_small_system_demo`, board `arm_virt`,
+            LiteOS-A) built from `${{ env.OH_BRANCH }}`, with the Cybermode lite-graphic
+            UI installed as the product's sample app.
+
+            Run it on a PC or in Termux:
+
+                qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 \
+                  -smp cpus=1 -m 1G -bios OHOS_Image.bin \
+                  -global virtio-mmio.force-legacy=false \
+                  -device virtio-gpu-device,xres=960,yres=480 \
+                  -device virtio-tablet-device \
+                  -drive if=none,file=smallmmc.img,format=raw,id=mmc \
+                  -device virtio-blk-device,drive=mmc \
+                  -device virtio-rng-device
+
+            The display comes up on the virtio-gpu scanout; watch it with a VNC
+            client on port 5900 (`-vnc :0`) or a graphical QEMU build. The serial
+            console is where `/bin/simple_ui_demo` is started.
+          files: |
+            /mnt/oh/out/OHOS_Image.bin
+            /mnt/oh/out/smallmmc.img.xz
+            /mnt/oh/out/SHA256SUMS
