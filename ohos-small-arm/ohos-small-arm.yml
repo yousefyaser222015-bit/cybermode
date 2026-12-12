@@ -105,6 +105,26 @@ jobs:
           cp "$GITHUB_WORKSPACE/ohos-small-arm/cybermode_ui.cpp" "$APP"
           head -5 "$APP"
 
+      - name: Add samgr_lite to the product so the UI has a service manager
+        run: |
+          set -euo pipefail
+          cd /mnt/oh
+          python3 - <<'PY'
+          import json
+          p = 'vendor/ohemu/qemu_small_system_demo/config.json'
+          d = json.load(open(p))
+          subs = {s['subsystem']: s for s in d['subsystems']}
+          if 'systemabilitymgr' not in subs:
+              d['subsystems'].append({
+                  'subsystem': 'systemabilitymgr',
+                  'components': [{'component': 'samgr_lite', 'features': []}],
+              })
+              json.dump(d, open(p, 'w'), indent=2)
+              print('added systemabilitymgr:samgr_lite to the product')
+          else:
+              print('systemabilitymgr already present')
+          PY
+
       - name: Syntax-check the Cybermode app against the real ui_lite headers
         if: inputs.cybermode != '0'
         continue-on-error: true
@@ -148,6 +168,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /mnt/oh/out
           cd /mnt/oh
           ls -la out/arm_virt/$PRODUCT | head -50
+          ls out/arm_virt/$PRODUCT/bin | head -40
           python3 -m pip install --quiet pyfatfs
           D="out/arm_virt/$PRODUCT"
           ROOTFS="$D/rootfs"; USERFS="$D/userfs"
