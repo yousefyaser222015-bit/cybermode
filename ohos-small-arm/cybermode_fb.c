@@ -443,6 +443,7 @@ static void HandleEvent(uint16_t type, uint16_t code, int32_t value)
 static void *InputThread(void *arg)
 {
     static const char *kPaths[] = {
+        "/dev/cyberinput",
         "/dev/hdf/event2", "/dev/hdf/event3", "/dev/hdf/event1", "/dev/hdf/event0",
         "/dev/input/event0", "/dev/input/event1",
     };
@@ -455,7 +456,7 @@ static void *InputThread(void *arg)
         if (fd < 0) {
             continue;
         }
-        snprintf(g_inputName, sizeof(g_inputName), "%s", kPaths[i] + 6);
+        snprintf(g_inputName, sizeof(g_inputName), "%s", kPaths[i] + 5);
         g_inputFd = fd;
         printf("cybermode: input %s opened\n", kPaths[i]);
         for (;;) {

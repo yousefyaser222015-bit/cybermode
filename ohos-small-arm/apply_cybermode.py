@@ -17,7 +17,11 @@ import os
 import shutil
 
 PRODUCT = "vendor/ohemu/qemu_small_system_demo"
-SRC_APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cybermode_fb.c")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC_APP = os.path.join(HERE, "cybermode_fb.c")
+SRC_VIRTINPUT = os.path.join(HERE, "virtinput.c")
+SRC_CYBERINPUT = os.path.join(HERE, "cyberinput.c")
+VIRTIO_DIR = "device/qemu/drivers/virtio"
 
 PRODUCT_CONFIG = {
     "product_name": "qemu_small_system_demo",
@@ -101,6 +105,28 @@ INIT_CFG = {
 }
 
 
+def patch_virtio_input():
+    """Point the QEMU virtio-input driver at our own /dev/cyberinput ring.
+
+    The HDF input event node cannot be drained with a plain read(), so the
+    kernel side carries the input path instead: virtinput.c claims the
+    virtio-tablet and virtio-keyboard devices and pushes raw events into the
+    ring that cyberinput.c registers as /dev/cyberinput.
+    """
+    for name, src in (("virtinput.c", SRC_VIRTINPUT), ("cyberinput.c", SRC_CYBERINPUT)):
+        shutil.copyfile(src, os.path.join(VIRTIO_DIR, name))
+    gn_path = os.path.join(VIRTIO_DIR, "BUILD.gn")
+    with open(gn_path) as f:
+        gn = f.read()
+    if '"cyberinput.c"' not in gn:
+        if '    "virtinput.c",' not in gn:
+            raise SystemExit("virtio BUILD.gn: no virtinput.c source line to extend")
+        gn = gn.replace('    "virtinput.c",', '    "cyberinput.c",\n    "virtinput.c",', 1)
+        with open(gn_path, "w") as f:
+            f.write(gn)
+    print("kernel: virtio-input feeds /dev/cyberinput")
+
+
 def main():
     with open(os.path.join(PRODUCT, "config.json"), "w") as f:
         json.dump(PRODUCT_CONFIG, f, indent=2)
@@ -114,6 +140,8 @@ def main():
     with open(os.path.join(PRODUCT, "init_configs/init_liteos_a_arm_virt.cfg"), "w") as f:
         json.dump(INIT_CFG, f, indent=2)
     print("init config: starts cybermode, then the shell")
+
+    patch_virtio_input()
 
 
 if __name__ == "__main__":
