@@ -76,6 +76,16 @@ jobs:
           repo sync -c --no-tags -j 8
           du -sh /mnt/oh; df -h /mnt
 
+      - name: Cache ccache and prebuilts
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/oh/.ccache
+            /mnt/oh/prebuilts
+          key: ohos-small-${{ env.PRODUCT }}-${{ env.OH_BRANCH }}-${{ github.sha }}
+          restore-keys: |
+            ohos-small-${{ env.PRODUCT }}-${{ env.OH_BRANCH }}-
+
       - name: Patch the prebuilts downloader for the mirror's User-Agent check
         run: |
           set -euo pipefail
@@ -111,7 +121,24 @@ jobs:
           set -euo pipefail
           IMG=swr.cn-south-1.myhuaweicloud.com/openharmony-docker/docker_oh_small:3.2
           docker pull "$IMG"
-          docker run --rm -v /mnt/oh:/home/openharmony -w /home/openharmony -e PRODUCT="$PRODUCT" "$IMG"             bash -lc 'set -e; echo "genconfig: $(command -v genconfig)";               [ -d prebuilts/clang/ohos/linux-x86_64/llvm ] || bash build/prebuilts_download.sh --skip-ssl;               ./build.sh --product-name "$PRODUCT" 2>&1 | tail -400;               echo "--- outputs ---"; ls -la "out/arm_virt/$PRODUCT" | head -40;               ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"; du -sh "out/arm_virt/$PRODUCT"'
+          docker run --rm -v /mnt/oh:/home/openharmony -w /home/openharmony -e PRODUCT="$PRODUCT" "$IMG" \
+            bash -lc 'set -e
+              echo "genconfig: $(command -v genconfig)"
+              if ! command -v ccache >/dev/null 2>&1; then
+                (apt-get update -qq && apt-get install -y -qq ccache) >/dev/null 2>&1 || echo "ccache not installable, building without it"
+              fi
+              export CCACHE_DIR=/home/openharmony/.ccache CCACHE_MAXSIZE=4G CCACHE_BASEDIR=/home/openharmony CCACHE_NOHASHDIR=1
+              CC=""
+              if command -v ccache >/dev/null 2>&1; then mkdir -p "$CCACHE_DIR"; ccache -z >/dev/null 2>&1 || true; CC="--ccache"; echo "ccache enabled"; fi
+              [ -d prebuilts/clang/ohos/linux-x86_64/llvm ] || bash build/prebuilts_download.sh --skip-ssl
+              ./build.sh --product-name "$PRODUCT" $CC 2>&1 | tail -400
+              command -v ccache >/dev/null 2>&1 && (ccache -s || true)
+              echo "--- outputs ---"; ls -la "out/arm_virt/$PRODUCT" | head -40
+              ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"; du -sh "out/arm_virt/$PRODUCT"'
+
+      - name: Hand the ccache back to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" /mnt/oh/.ccache 2>/dev/null || true
 
       - name: Build the boot disk image
         run: |
