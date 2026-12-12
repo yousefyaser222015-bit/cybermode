@@ -125,7 +125,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            /mnt/iso-out/cybermode-1.0-x86_64.iso.xz
+            /mnt/iso-out/cybermode-1.1-lite-x86_64.iso.xz
             /mnt/iso-out/SHA256SUMS
           body: |
             Cybermode 1.1 Lite for x86_64: the same OpenHarmony 7.0 standard-system
