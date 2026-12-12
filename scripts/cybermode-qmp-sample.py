@@ -65,6 +65,51 @@ def score_ppm(path):
         total += 1
     return colorful / max(total, 1)
 
+
+def ppm_size(path):
+    data = open(path, "rb").read()
+    parts, i = [], 0
+    while len(parts) < 4:
+        while data[i:i+1].isspace():
+            i += 1
+        if data[i:i+1] == b"#":
+            while data[i:i+1] != b"\n":
+                i += 1
+            continue
+        j = i
+        while not data[j:j+1].isspace():
+            j += 1
+        parts.append(data[i:j]); i = j
+    return int(parts[1]), int(parts[2]), i + 1
+
+def diff_ratio(a, b):
+    """Fraction of sampled pixels that differ between two PPM frames."""
+    wa, ha, oa = ppm_size(a); wb, hb, ob = ppm_size(b)
+    if (wa, ha) != (wb, hb):
+        return 1.0
+    da = open(a, "rb").read()[oa:oa + wa*ha*3]
+    db = open(b, "rb").read()[ob:ob + wb*hb*3]
+    n = wa * ha
+    diff = 0; total = 0
+    for k in range(0, n, 8):
+        if abs(da[k*3] - db[k*3]) + abs(da[k*3+1] - db[k*3+1]) + abs(da[k*3+2] - db[k*3+2]) > 24:
+            diff += 1
+        total += 1
+    return diff / max(total, 1)
+
+def pointer(cmd, x, y, w=1280, h=800):
+    """Move the emulated tablet pointer to (x, y) in guest pixels."""
+    cmd({"execute": "input-send-event", "arguments": {"events": [
+        {"type": "abs", "data": {"axis": "x", "value": int(x * 32767 / w)}},
+        {"type": "abs", "data": {"axis": "y", "value": int(y * 32767 / h)}},
+    ]}})
+
+def click(cmd):
+    cmd({"execute": "input-send-event", "arguments": {"events": [
+        {"type": "btn", "data": {"down": True, "button": "left"}},
+        {"type": "btn", "data": {"down": False, "button": "left"}},
+    ]}})
+
 def main():
     sock_path, out, config, minutes, interval = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), float(sys.argv[5])
     os.makedirs(out, exist_ok=True)
@@ -100,6 +145,7 @@ def main():
     peak = 0.0
     time_to_ui = None
     keep = []
+    clickinfo = {}
     while time.time() < deadline:
         time.sleep(interval)
         n += 1
@@ -139,10 +185,34 @@ def main():
                     print("[bench] %s frame %d t+%ds score %.3f" % (config, n, int(time.time() - t0), sc2), flush=True)
                     ppm_to_png(p2, os.path.join(out, "frame-%03d.png" % n))
                     keep.append(os.path.join(out, "frame-%03d.png" % n))
+            # mouse proof: point at the Note icon in the dock and click it
+            clickinfo = {}
+            if time_to_ui is not None:
+                before = os.path.join(out, "frame-%03d.ppm" % n)
+                for step in range(2):
+                    pointer(cmd, 582, 730)
+                    time.sleep(0.4)
+                    pointer(cmd, 582, 730)
+                    time.sleep(0.4)
+                    click(cmd)
+                    time.sleep(3.0)
+                n += 1
+                after = os.path.join(out, "frame-%03d.ppm" % n)
+                cmd({"execute": "screendump", "arguments": {"filename": after}})
+                time.sleep(1.5)
+                if os.path.exists(after) and os.path.exists(before):
+                    r = diff_ratio(before, after)
+                    clickinfo = {"changed_fraction": round(r, 4), "changed": r > 0.02}
+                    png = os.path.join(out, "frame-%03d-click.png" % n)
+                    ppm_to_png(after, png)
+                    keep.append(png)
+                    print("[bench] %s mouse click on the dock changed %.3f of the screen" % (config, r), flush=True)
+                else:
+                    print("[bench] %s mouse click frame missing" % config, flush=True)
             break
         os.remove(ppm)
     cmd({"execute": "quit"})
     print(json.dumps({"config": config, "time_to_ui": time_to_ui, "frames": n, "peak_score": round(peak, 3),
-                      "kept": [os.path.basename(p) for p in keep]}))
+                      "mouse": clickinfo, "kept": [os.path.basename(p) for p in keep]}))
 
 main()

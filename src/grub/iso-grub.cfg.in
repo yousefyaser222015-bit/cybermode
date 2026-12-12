@@ -1,4 +1,4 @@
-# Cybermode 1.1 Lite - x86_64 install/live medium (BIOS + UEFI)
+# Cybermode 2.0 - x86_64 install/live medium (BIOS + UEFI)
 set timeout=10
 set default=0
 insmod all_video
@@ -13,22 +13,22 @@ set menu_color_normal=light-gray/black
 set menu_color_highlight=black/cyan
 background_image /boot/grub/cybermode-bg.png
 
-menuentry "Cybermode 1.1 Lite - try it live (RAM only, nothing written)" {
+menuentry "Cybermode 2.0 - try it live (RAM only, nothing written)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
   linux /ohos/bzImage rdinit=/inst/live-init quiet loglevel=3 console=tty0 console=ttyS0,115200 ohosiso.livedata_mb=512 @OHOS_COMMON@ @LIVE_MOUNTS@
   initrd /ohos/installer.img /ohos/ramdisk.img
 }
-menuentry "Cybermode 1.1 Lite - live, VM mode (ip=dhcp, hdc over QEMU user net)" {
+menuentry "Cybermode 2.0 - live, VM mode (ip=dhcp, hdc over QEMU user net)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
   linux /ohos/bzImage rdinit=/inst/live-init quiet loglevel=3 console=tty0 console=ttyS0,115200 ip=dhcp ohosiso.livedata_mb=512 @OHOS_COMMON@ @LIVE_MOUNTS@
   initrd /ohos/installer.img /ohos/ramdisk.img
 }
-menuentry "Cybermode 1.1 Lite - live, verbose boot log (debugging)" {
+menuentry "Cybermode 2.0 - live, verbose boot log (debugging)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
   linux /ohos/bzImage rdinit=/inst/live-init console=tty0 console=ttyS0,115200 loglevel=7 ohosiso.livedata_mb=512 @OHOS_COMMON@ @LIVE_MOUNTS@
   initrd /ohos/installer.img /ohos/ramdisk.img
 }
-menuentry "Cybermode 1.1 Lite - install to disk (ERASES the selected disk)" {
+menuentry "Cybermode 2.0 - install to disk (ERASES the selected disk)" {
   set gfxpayload=1280x800x32,1024x768x32,1024x768,auto
   linux /ohos/bzImage rdinit=/inst/install-init console=ttyS0,115200 console=tty0 loglevel=3
   initrd /ohos/installer.img

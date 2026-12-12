@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        tag: [cybermode-v1.1-lite]
+        tag: [cybermode-v1.1-lite, cybermode-v2.0]
     steps:
       - uses: actions/checkout@v4
       - name: Patch the release body from release-notes/<tag>.md

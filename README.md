@@ -1,4 +1,4 @@
-# Cybermode 1.1 Lite (x86_64)
+# Cybermode 2.0 (x86_64)
 
 An OpenHarmony 7.0 based system for x86_64, rebuilt as **Cybermode**: dark identity, its own
 colour scheme, a Cybermode GRUB boot menu, Cybermode wallpapers baked into the system image, and
@@ -46,7 +46,7 @@ QEMU, UEFI firmware, virtio-gpu (this is the exact configuration the build uses 
 qemu-system-x86_64 -name Cybermode -machine q35 -m 2048 -smp 2 -cpu max \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=OVMF_VARS_4M.fd \
-  -drive file=cybermode-1.1-lite-x86_64.iso,media=cdrom,readonly=on \
+  -drive file=cybermode-2.0-x86_64.iso,media=cdrom,readonly=on \
   -device virtio-gpu-pci -device virtio-tablet -device virtio-keyboard \
   -vga none -boot order=d
 ```
@@ -69,6 +69,31 @@ Limbo x86 PC (Android): its x86 emulator offers only std / cirrus / vmware VGA
 ArchDefinitions.java), so the desktop will not come up there with the stock graphics options.
 Try `-device virtio-gpu-pci` in Limbo's Advanced args field, or use Termux with
 `qemu-system-x86_64`, which is the same path that works on a PC.
+
+## Run it on an Android phone (Termux + QEMU)
+
+No UEFI firmware is needed here: the ISO boots under the plain SeaBIOS firmware that ships
+with QEMU, and only the display adapter has to be virtio.
+
+```bash
+pkg update
+pkg install qemu-system-x86-64-headless xz
+unxz cybermode-2.0-x86_64.iso.xz
+
+qemu-system-x86_64 \
+  -machine pc -accel tcg,thread=multi -cpu max -m 1536 -smp 2 \
+  -drive file=cybermode-2.0-x86_64.iso,media=cdrom,readonly=on,if=ide \
+  -device virtio-gpu-pci -vga none \
+  -device virtio-tablet -device virtio-keyboard \
+  -display vnc=127.0.0.1:1 -boot order=d
+```
+
+Then open a VNC viewer app on the phone and connect to `127.0.0.1:1`. The VNC session carries
+both the screen and your finger as the mouse.
+
+If QEMU reports `virtio-gpu-pci` as an unknown device, that build has no virtio display and
+OpenHarmony cannot bring the desktop up on a plain VGA adapter. Check with
+`qemu-system-x86_64 -device help | grep virtio-gpu`.
 
 ## Cybermode changes that are real
 

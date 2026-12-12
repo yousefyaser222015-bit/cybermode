@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Cybermode 1.0 x86_64 ISO
+    name: Build Cybermode 2.0 x86_64 ISO
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
@@ -33,7 +33,7 @@ jobs:
       PREBUILT_ASSET: openharmony-qemu-x86_64-x86_64_virt-2in1.tar.gz
       PREBUILT_SHA256: 036366455a1818cf88615aea8edcc8acaeb897d8c4c5cdbbd802c9a0af90e2e9
       CAPTURE_SHOTS: ${{ inputs.capture_screenshots || '1' }}
-      ISO_NAME: cybermode-1.1-lite-x86_64.iso
+      ISO_NAME: cybermode-2.0-x86_64.iso
     steps:
       - name: Free disk space
         run: |
@@ -85,12 +85,12 @@ jobs:
           CYBERMODE_SLIM: "1"
           CYBERMODE_REPACK: "1"
           CYBERMODE_SYSTEM_MB: "1560"
-          CYBERMODE_BENCH: "lite-uefi-virtio:uefi:2048:2:virtio lite-uefi-1536:uefi:1536:2:virtio lite-uefi-1024:uefi:1024:2:virtio lite-bios-std:bios:2048:2:std"
+          CYBERMODE_BENCH: "lite-bios-virtio:bios:1536:2:virtio lite-bios-virtio-1cpu:bios:1536:1:virtio lite-uefi-virtio:uefi:1536:2:virtio lite-uefi-1024:uefi:1024:2:virtio"
           CYBERMODE_BENCH_MINUTES: "8"
           CYBERMODE_BENCH_INTERVAL: "10"
           CYBERMODE_BENCH_DIR: /mnt/bench
           CYBERMODE_REF_ISO: /mnt/reference.iso
-          CYBERMODE_REF_CONFIG: "ref-uefi-virtio:uefi:2048:2:virtio"
+          CYBERMODE_REF_CONFIG: "ref-uefi-virtio:uefi:1536:2:virtio"
         run: |
           set -euo pipefail
           P=$(ls -d /mnt/prebuilt/*x86_64_virt*)
@@ -102,7 +102,7 @@ jobs:
       - name: Upload the ISO artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cybermode-1.1-lite-x86_64-iso
+          name: cybermode-2.0-x86_64-iso
           path: |
             /mnt/iso-out/*.iso
             /mnt/iso-out/SHA256SUMS
@@ -125,20 +125,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            /mnt/iso-out/cybermode-1.1-lite-x86_64.iso.xz
+            /mnt/iso-out/cybermode-2.0-x86_64.iso.xz
             /mnt/iso-out/SHA256SUMS
           body: |
-            Cybermode 1.1 Lite for x86_64: the same OpenHarmony 7.0 standard-system
-            x86_64_virt base, with about 510 MB of unused app payload removed (48 bundles), a
-            compacted system image, the Cybermode identity, dark wallpapers and the
-            Cybermode boot menu.
+            Cybermode 2.0 for x86_64, built from the OpenHarmony 7.0 standard-system
+            x86_64_virt images and slimmed for CPU emulation on a phone.
 
-            Measured on a GitHub runner with QEMU/TCG, 2 vCPU: ISO 2.32 GiB -> 1.80 GiB,
-            system image 2048 MB -> 1568 MB, time to desktop 77 s -> 33 s at 2048 MB RAM,
-            66 s at 1536 MB. 1024 MB does not reach the desktop.
-
-            Experimental, VMs only. Needs UEFI firmware and a virtio-gpu display adapter;
-            with a plain VGA adapter OpenHarmony's compositor has no DRM device and the
-            desktop does not come up. The installer erases the disk you pick.
-
-            Download `cybermode-1.1-lite-x86_64.iso.xz`, then: `unxz cybermode-1.1-lite-x86_64.iso.xz`
+            Measured sizes, boot times and the list of what was removed are in
+            release-notes/cybermode-v2.0.md in the repository.

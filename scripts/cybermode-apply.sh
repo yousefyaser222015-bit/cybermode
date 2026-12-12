@@ -27,10 +27,10 @@ import sys
 src, dst = sys.argv[1], sys.argv[2]
 vals = {
     "const.product.model": "CYBERMODE-X64",
-    "const.product.name": '"Cybermode 1.1 Lite"',
+    "const.product.name": '"Cybermode 2.0"',
     "const.product.manufacturer": "Cybermode Project",
     "const.product.brand": "Cybermode",
-    "const.product.software.version": "Cybermode 1.1 Lite (OpenHarmony 7.0.0.39)",
+    "const.product.software.version": "Cybermode 2.0 (OpenHarmony 7.0.0.39)",
     "const.product.hardwareversion": "CYBERMODE-X64-1",
 }
 out, seen = [], set()
@@ -57,7 +57,7 @@ put "$ASSETS/cybermode-lock.jpeg" /system/etc/wallpaperlockdefault.jpeg 0100644
 
 echo "[cybermode] 3/4 release marker"
 {
-  echo "Cybermode 1.1 Lite (x86_64)"
+  echo "Cybermode 2.0 (x86_64)"
   echo "Built from OpenHarmony 7.0.0.39 standard-system x86_64_virt images"
   echo "Theme: Cybermode dark (cyan #22d3ee / magenta #f472b6 on #06080f)"
   echo "Build: $(date -u +%Y-%m-%dT%H:%M:%SZ) in GitHub Actions"

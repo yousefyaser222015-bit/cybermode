@@ -1,0 +1,46 @@
+# Feature libraries for apps and hardware the demo does not have any more.
+# Matched case-insensitively against file names in /system/lib64 and /system/lib
+# by scripts/cybermode-slim.sh; every removed file is listed in the build report.
+^libbluetooth
+^bluetooth_
+^libbt_
+^libnfc
+^nfc_
+^libril
+^libtelephony
+^telephony_
+^libcamera
+^camera_
+^libprint
+^print_
+^libcups
+^libdlp
+^dlp_
+^libcast
+^cast_
+^libvassistant
+^vassistant_
+^libphoto
+^photo_
+^libcalendar
+^calendar_
+^libcontacts
+^contacts_
+^libmms
+^mms_
+^libringtone
+^ringtone
+^libintelligent
+^intelligent_
+^libupdater
+^updater_
+^libmedialibrary
+^medialibrary
+^libspooler
+^spooler_
+^libadminprovisioning
+^libwearable
+^wearable_
+^libscreenshot
+^libsimcard
+^simcard_
