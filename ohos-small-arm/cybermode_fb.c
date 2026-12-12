@@ -181,9 +181,25 @@ static void DrawFrame(int tick)
         const int gapX = 18;
         const int y = 180;
         int x0 = (WIDTH - (4 * tileW + 3 * gapX)) / 2;
-        Tile(x0 + 0 * (tileW + gapX), y, tileW, tileH, "DISPLAY", "FB0 960X480");
+        Tile(x0 + 0 * (tileW + gapX), y, tileW, tileH, "DISPLAY", "960X480");
         Tile(x0 + 1 * (tileW + gapX), y, tileW, tileH, "KERNEL", "LITEOS-A");
-        Tile(x0 + 2 * (tileW + gapX), y, tileW, tileH, "FRAME", "N/A");
+        char frameVal[8];
+        int fv = tick % 1000;
+        int fd2 = 0;
+        char fdg[4];
+        if (fv == 0) {
+            fdg[fd2++] = '0';
+        }
+        while (fv > 0) {
+            fdg[fd2++] = (char)('0' + fv % 10);
+            fv /= 10;
+        }
+        int k = 0;
+        while (fd2 > 0) {
+            frameVal[k++] = fdg[--fd2];
+        }
+        frameVal[k] = '\0';
+        Tile(x0 + 2 * (tileW + gapX), y, tileW, tileH, "FRAME", frameVal);
         Tile(x0 + 3 * (tileW + gapX), y, tileW, tileH, "INPUT", "NONE");
     }
 
