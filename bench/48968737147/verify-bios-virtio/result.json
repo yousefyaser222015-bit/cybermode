@@ -1,0 +1,1 @@
+{"config": "verify-bios-virtio", "time_to_ui": 433, "frames": 48, "peak_score": 0.621, "mouse": {"status_bar": {"changed_fraction": 0.0, "seconds": null}, "dock_note": {"changed_fraction": 0.9975, "seconds": 16}}, "kept": ["frame-001.png", "frame-002.png", "frame-039.png", "frame-040.png", "frame-041.png", "frame-042.png", "frame-043.png", "frame-048-dock_note.png"]}
