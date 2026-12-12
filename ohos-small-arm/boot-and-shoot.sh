@@ -23,7 +23,7 @@ exec 3> /tmp/ser
 sleep 90
 python3 "$ROOT/../vnccap.py" 127.0.0.1 5920 "$OUT/01-after-boot.png" || true
 echo "" >&3; sleep 2
-echo "/bin/cybermode &" >&3
+echo "ls /bin" >&3
 sleep 40
 python3 "$ROOT/../vnccap.py" 127.0.0.1 5920 "$OUT/02-ui.png" || true
 sleep 10

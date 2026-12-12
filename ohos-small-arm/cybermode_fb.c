@@ -49,7 +49,8 @@ static void FillRect(int x, int y, int w, int h, uint32_t color)
             if (i < 0 || i >= WIDTH) {
                 continue;
             }
-            row[i] = color;
+            /* the scanout is R,G,B,X in memory: swap the red and blue bytes */
+            row[i] = ((color & 0xFFu) << 16) | (color & 0xFF00u) | ((color >> 16) & 0xFFu);
         }
     }
 }
