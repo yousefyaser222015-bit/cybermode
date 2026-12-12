@@ -53,6 +53,11 @@ python3 "$HERE/qmp_input.py" key esc || true
 sleep 3
 shot 06-key-back.png
 
+# CLOCK screen: local Cairo time next to UTC in the same frame
+python3 "$HERE/qmp_input.py" key 4 || true
+sleep 4
+shot 07-clock-screen.png
+
 kill $QPID 2>/dev/null
 exec 3>&-
 echo "--- serial tail ---"
