@@ -1,0 +1,63 @@
+{
+  "layoutDescription": {
+    "pageCount": 1,
+    "row": 3,
+    "column": 6,
+    "maxPage": 18,
+    "maxForm": 80
+  },
+  "layoutInfo": [
+    {
+      "bundleName": "com.ohos.settings",
+      "abilityName": "com.ohos.settings.MainAbility",
+      "moduleName": "phone",
+      "container": -100,
+      "typeId": 0,
+      "area": [1, 1],
+      "page": 0,
+      "column": 0,
+      "row": 0
+    },
+    {
+      "bundleName": "com.ohos.clock",
+      "abilityName": "com.ohos.clock.phone",
+      "moduleName": "phone",
+      "container": -100,
+      "typeId": 0,
+      "area": [1, 1],
+      "page": 0,
+      "column": 1,
+      "row": 0
+    },
+    {
+      "bundleName": "com.ohos.note",
+      "abilityName": "MainAbility",
+      "moduleName": "default",
+      "container": -101,
+      "typeId": 0,
+      "page": 0,
+      "column": 0,
+      "row": 0
+    },
+    {
+      "bundleName": "com.ohos.calculator",
+      "abilityName": "CalculatorAbility",
+      "moduleName": "phone",
+      "container": -101,
+      "typeId": 0,
+      "page": 0,
+      "column": 1,
+      "row": 0
+    },
+    {
+      "bundleName": "com.ohos.soundrecorder",
+      "abilityName": "MainAbility",
+      "moduleName": "phone",
+      "container": -101,
+      "typeId": 0,
+      "page": 0,
+      "column": 2,
+      "row": 0
+    }
+  ]
+}
