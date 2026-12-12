@@ -185,30 +185,36 @@ def main():
                     print("[bench] %s frame %d t+%ds score %.3f" % (config, n, int(time.time() - t0), sc2), flush=True)
                     ppm_to_png(p2, os.path.join(out, "frame-%03d.png" % n))
                     keep.append(os.path.join(out, "frame-%03d.png" % n))
-            # mouse proof: point at the Note icon in the dock and click it
+            # mouse proof: point at the Note icon in the dock, click it, and
+            # wait for the screen to change (an app launch is slow under TCG)
             clickinfo = {}
             if time_to_ui is not None:
                 before = os.path.join(out, "frame-%03d.ppm" % n)
-                for step in range(2):
-                    pointer(cmd, 582, 730)
-                    time.sleep(0.4)
-                    pointer(cmd, 582, 730)
-                    time.sleep(0.4)
-                    click(cmd)
-                    time.sleep(5.0)
-                n += 1
-                after = os.path.join(out, "frame-%03d.ppm" % n)
-                cmd({"execute": "screendump", "arguments": {"filename": after}})
-                time.sleep(1.5)
-                if os.path.exists(after) and os.path.exists(before):
-                    r = diff_ratio(before, after)
-                    clickinfo = {"changed_fraction": round(r, 4), "changed": r > 0.02}
-                    png = os.path.join(out, "frame-%03d-click.png" % n)
-                    ppm_to_png(after, png)
-                    keep.append(png)
-                    print("[bench] %s mouse click on the dock changed %.3f of the screen" % (config, r), flush=True)
-                else:
-                    print("[bench] %s mouse click frame missing" % config, flush=True)
+                pointer(cmd, 582, 730); time.sleep(0.5)
+                pointer(cmd, 582, 730); time.sleep(0.5)
+                click(cmd); time.sleep(1.0); click(cmd)
+                changed = False
+                for attempt in range(5):
+                    time.sleep(8.0)
+                    n += 1
+                    shot = os.path.join(out, "frame-%03d.ppm" % n)
+                    cmd({"execute": "screendump", "arguments": {"filename": shot}})
+                    time.sleep(1.5)
+                    if not os.path.exists(shot):
+                        continue
+                    r = diff_ratio(before, shot)
+                    print("[bench] %s after the click, t+%ds: %.3f of the screen changed"
+                          % (config, int(time.time() - t0), r), flush=True)
+                    if r > 0.02:
+                        png = os.path.join(out, "frame-%03d-click.png" % n)
+                        ppm_to_png(shot, png)
+                        keep.append(png)
+                        clickinfo = {"changed_fraction": round(r, 4), "changed": True,
+                                     "seconds_after_click": 8 * (attempt + 1)}
+                        changed = True
+                        break
+                if not changed:
+                    clickinfo = {"changed_fraction": 0.0, "changed": False}
             break
         os.remove(ppm)
     cmd({"execute": "quit"})
