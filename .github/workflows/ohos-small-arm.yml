@@ -142,6 +142,11 @@ jobs:
         run: |
           set -euo pipefail
           cd /mnt/oh
+          CFG=$(find kernel -type d -path '*liteos_a/tools/build/config' | head -1)
+          echo "kernel config tool dir: $CFG"
+          make -C "$CFG"
+          export PATH="$PWD/$CFG:$PATH"
+          command -v genconfig && genconfig --help >/dev/null 2>&1 || true
           ./build.sh --product-name "$PRODUCT" --no-prebuilt-sdk 2>&1 | tail -400
           ls -la "out/arm_virt/$PRODUCT" | head -40
           ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"
