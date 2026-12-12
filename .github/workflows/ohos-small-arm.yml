@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           cd /mnt/oh
-          ./build.sh --product-name "$PRODUCT" 2>&1 | tail -300
+          ./build.sh --product-name "$PRODUCT" --no-prebuilt-sdk 2>&1 | tail -400
           ls -la "out/arm_virt/$PRODUCT" | head -40
           ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"
           du -sh "out/arm_virt/$PRODUCT"
