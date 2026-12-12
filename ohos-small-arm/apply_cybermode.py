@@ -41,7 +41,7 @@ PRODUCT_CONFIG = {
         {"subsystem": "hiviewdfx", "components": [{"component": "hilog_lite", "features": []}]},
     ],
     "third_party_dir": "//third_party",
-    "product_adapter_dir": "",
+    "product_adapter_dir": "//vendor/ohemu/qemu_small_system_demo/hals",
 }
 
 APPS_BUILD_GN = """# Cybermode framebuffer app, built by the product as /bin/cybermode.
