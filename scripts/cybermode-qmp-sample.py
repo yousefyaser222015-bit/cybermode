@@ -190,9 +190,9 @@ def main():
             if time_to_ui is not None:
                 before = os.path.join(out, "frame-%03d.ppm" % n)
                 for step in range(2):
-                    pointer(cmd, 497, 347)
+                    pointer(cmd, 582, 730)
                     time.sleep(0.4)
-                    pointer(cmd, 497, 347)
+                    pointer(cmd, 582, 730)
                     time.sleep(0.4)
                     click(cmd)
                     time.sleep(5.0)

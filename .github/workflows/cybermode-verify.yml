@@ -1,0 +1,63 @@
+name: cybermode-verify
+
+# Boot an ISO that a previous build produced and bench it again, without
+# rebuilding. Used to re-run the mouse test on an already built image.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id whose cybermode-2.0-x86_64-iso artifact should be tested"
+        required: true
+      bench:
+        description: "name:fw:ram_mb:smp:vga"
+        required: true
+        default: "verify-bios-virtio:bios:1536:2:virtio"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get -y -qq install qemu-system-x86 ovmf >/dev/null
+
+      - name: Download the ISO artifact from the build run
+        uses: actions/download-artifact@v4
+        with:
+          name: cybermode-2.0-x86_64-iso
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/iso
+
+      - name: Check the ISO against its SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd /tmp/iso && ls -la && sha256sum -c SHA256SUMS
+
+      - name: Bench the ISO
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/bench
+          ISO=$(ls /tmp/iso/*.iso | head -1)
+          bash scripts/cybermode-bench.sh "$ISO" /tmp/bench "${{ inputs.bench }}" 12 10
+
+      - name: Publish the bench results
+        run: |
+          set -euo pipefail
+          RUN=${{ github.run_id }}
+          for d in /tmp/bench/*/; do
+            cfg=$(basename "$d")
+            bash scripts/cybermode-upload.sh "$d/result.json" "bench/$RUN/$cfg/result.json" "$PWD" || true
+            [ -f "$d/serial.log" ] && gzip -9c "$d/serial.log" > "$d/serial.log.gz" && bash scripts/cybermode-upload.sh "$d/serial.log.gz" "bench/$RUN/$cfg/serial.log.gz" "$PWD" || true
+            for p in "$d"/*.png; do [ -f "$p" ] && bash scripts/cybermode-upload.sh "$p" "bench/$RUN/$cfg/$(basename "$p")" "$PWD" || true; done
+          done

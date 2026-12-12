@@ -1,0 +1,54 @@
+name: cybermode-promote
+
+# Take the ISO a build run produced, compress it, and publish it to an existing
+# release tag. Keeps the release pointing at exactly the image that was benched.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id whose cybermode-2.0-x86_64-iso artifact should be published"
+        required: true
+      tag:
+        description: "Release tag to publish to"
+        required: true
+        default: "cybermode-v2.0"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the ISO artifact from the build run
+        uses: actions/download-artifact@v4
+        with:
+          name: cybermode-2.0-x86_64-iso
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/iso
+
+      - name: Verify and compress
+        run: |
+          set -euo pipefail
+          cd /tmp/iso && sha256sum -c SHA256SUMS && ls -la
+          xz -T0 -6 -k -f cybermode-2.0-x86_64.iso
+          ls -la
+
+      - name: Publish to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: |
+            /tmp/iso/cybermode-2.0-x86_64.iso.xz
+            /tmp/iso/SHA256SUMS
+          body: |
+            Cybermode 2.0 for x86_64, built from the OpenHarmony 7.0 standard-system
+            x86_64_virt images and slimmed for CPU emulation on a phone.
+
+            Measured sizes, boot times and the list of what was removed are in
+            release-notes/cybermode-v2.0.md in the repository.
