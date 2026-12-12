@@ -185,36 +185,49 @@ def main():
                     print("[bench] %s frame %d t+%ds score %.3f" % (config, n, int(time.time() - t0), sc2), flush=True)
                     ppm_to_png(p2, os.path.join(out, "frame-%03d.png" % n))
                     keep.append(os.path.join(out, "frame-%03d.png" % n))
-            # mouse proof: point at the Note icon in the dock, click it, and
-            # wait for the screen to change (an app launch is slow under TCG)
+            # mouse proof: two probes. A click on the status bar should open the
+            # notification panel, and a click on the dock icon should open an app.
             clickinfo = {}
             if time_to_ui is not None:
+                def tap(x, y):
+                    cmd({"execute": "input-send-event", "arguments": {"events": [
+                        {"type": "abs", "data": {"axis": "x", "value": int(x * 32767 / 1280)}},
+                        {"type": "abs", "data": {"axis": "y", "value": int(y * 32767 / 800)}},
+                        {"type": "btn", "data": {"down": True, "button": "left"}},
+                    ]}})
+                    time.sleep(0.25)
+                    cmd({"execute": "input-send-event", "arguments": {"events": [
+                        {"type": "btn", "data": {"down": False, "button": "left"}},
+                    ]}})
+
                 before = os.path.join(out, "frame-%03d.ppm" % n)
-                pointer(cmd, 582, 730); time.sleep(0.5)
-                pointer(cmd, 582, 730); time.sleep(0.5)
-                click(cmd); time.sleep(1.0); click(cmd)
-                changed = False
-                for attempt in range(5):
-                    time.sleep(8.0)
-                    n += 1
-                    shot = os.path.join(out, "frame-%03d.ppm" % n)
-                    cmd({"execute": "screendump", "arguments": {"filename": shot}})
-                    time.sleep(1.5)
-                    if not os.path.exists(shot):
-                        continue
-                    r = diff_ratio(before, shot)
-                    print("[bench] %s after the click, t+%ds: %.3f of the screen changed"
-                          % (config, int(time.time() - t0), r), flush=True)
-                    if r > 0.02:
-                        png = os.path.join(out, "frame-%03d-click.png" % n)
-                        ppm_to_png(shot, png)
-                        keep.append(png)
-                        clickinfo = {"changed_fraction": round(r, 4), "changed": True,
-                                     "seconds_after_click": 8 * (attempt + 1)}
-                        changed = True
-                        break
-                if not changed:
-                    clickinfo = {"changed_fraction": 0.0, "changed": False}
+                probes = [("status_bar", 640, 18), ("dock_note", 582, 730)]
+                clickinfo = {}
+                for name, x, y in probes:
+                    tap(x, y)
+                    hit = None
+                    for attempt in range(3):
+                        time.sleep(8.0)
+                        n += 1
+                        shot = os.path.join(out, "frame-%03d.ppm" % n)
+                        cmd({"execute": "screendump", "arguments": {"filename": shot}})
+                        time.sleep(1.5)
+                        if not os.path.exists(shot):
+                            continue
+                        r = diff_ratio(before, shot)
+                        print("[bench] %s probe %s t+%ds: %.3f of the screen changed"
+                              % (config, name, int(time.time() - t0), r), flush=True)
+                        if r > 0.02:
+                            png = os.path.join(out, "frame-%03d-%s.png" % (n, name))
+                            ppm_to_png(shot, png)
+                            keep.append(png)
+                            hit = {"changed_fraction": round(r, 4), "seconds": 8 * (attempt + 1)}
+                            break
+                    clickinfo[name] = hit or {"changed_fraction": 0.0, "seconds": None}
+                    # close whatever opened before the next probe
+                    if hit:
+                        tap(x, y)
+                        time.sleep(4.0)
             break
         os.remove(ppm)
     cmd({"execute": "quit"})
