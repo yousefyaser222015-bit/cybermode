@@ -28,6 +28,9 @@ sleep 40
 python3 "$ROOT/../vnccap.py" 127.0.0.1 5920 "$OUT/02-ui.png" || true
 sleep 10
 python3 "$ROOT/../vnccap.py" 127.0.0.1 5920 "$OUT/03-ui-later.png" || true
+echo "" >&3; sleep 5
+echo "ps" >&3; sleep 15
+python3 "$ROOT/../vnccap.py" 127.0.0.1 5920 "$OUT/04-ui-late.png" || true
 kill $QPID 2>/dev/null
 exec 3>&-
 echo "--- serial tail ---"; tail -40 "$OUT/serial.log" || true
