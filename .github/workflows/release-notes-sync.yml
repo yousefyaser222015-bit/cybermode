@@ -12,26 +12,15 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        tag: [cybermode-v1.1-lite]
     steps:
       - uses: actions/checkout@v4
       - name: Patch the release body from release-notes/<tag>.md
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os, pathlib, urllib.request
-          api = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY']
-          hdrs = {'Authorization': 'token ' + os.environ['GH_TOKEN'],
-                  'Accept': 'application/vnd.github+json',
-                  'Content-Type': 'application/json'}
-          for p in sorted(pathlib.Path('release-notes').glob('*.md')):
-              tag = p.stem
-              req = urllib.request.Request(api + '/releases/tags/' + tag,
-                  data=json.dumps({'body': p.read_text()}).encode(), headers=hdrs, method='PATCH')
-              try:
-                  r = urllib.request.urlopen(req)
-                  print(tag, r.status)
-              except Exception as e:
-                  print(tag, 'skipped', e)
-          PY
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.tag }}
+          body_path: release-notes/${{ matrix.tag }}.md
+          draft: false
+          prerelease: false
