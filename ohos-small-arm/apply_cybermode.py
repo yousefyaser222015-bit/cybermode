@@ -124,7 +124,31 @@ def patch_virtio_input():
         gn = gn.replace('    "virtinput.c",', '    "cyberinput.c",\n    "virtinput.c",', 1)
         with open(gn_path, "w") as f:
             f.write(gn)
-    print("kernel: virtio-input feeds /dev/cyberinput")
+
+    # The LiteOS-A kernel compiles this directory from its Makefile, not from
+    # BUILD.gn, so the new object has to be named in both.
+    mk_path = os.path.join(VIRTIO_DIR, "Makefile")
+    with open(mk_path) as f:
+        mk = f.read()
+    if "cyberinput.c" not in mk:
+        if "LOCAL_SRCS :=" not in mk:
+            raise SystemExit("virtio Makefile: no LOCAL_SRCS line to extend")
+        mk = mk.replace("LOCAL_SRCS :=", "LOCAL_SRCS := cyberinput.c", 1)
+        with open(mk_path, "w") as f:
+            f.write(mk)
+
+    with open(mk_path) as f:
+        mk = f.read()
+    with open(gn_path) as f:
+        gn = f.read()
+    for name in ("cyberinput.c", "virtinput.c"):
+        if name not in mk:
+            raise SystemExit("virtio Makefile does not build " + name)
+        if name not in gn:
+            raise SystemExit("virtio BUILD.gn does not build " + name)
+        if not os.path.isfile(os.path.join(VIRTIO_DIR, name)):
+            raise SystemExit("missing " + name + " in " + VIRTIO_DIR)
+    print("kernel: virtio-input feeds /dev/cyberinput (Makefile and BUILD.gn)")
 
 
 def main():

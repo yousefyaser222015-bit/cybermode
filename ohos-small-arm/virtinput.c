@@ -22,8 +22,8 @@
 #define VIRTIN_MAX_DEVS     2
 #define VIRTIN_DEBUG_EVENTS 8
 
-void CyberInputPush(uint16_t type, uint16_t code, int32_t value);
-int32_t CyberInputInit(void);
+void CyberInputPush(unsigned short type, unsigned short code, int value);
+int CyberInputInit(void);
 
 struct VirtinEvent {
     uint16_t type;
@@ -210,7 +210,7 @@ ERR_OUT:
 static int32_t HdfVirtinInit(struct HdfDeviceObject *device)
 {
     uint32_t i;
-    int32_t ret;
+    int ret;
 
     if (device == NULL) {
         PRINT_ERR("[%s]device is null\n", __func__);

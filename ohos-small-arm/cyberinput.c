@@ -1,20 +1,18 @@
 /*
  * /dev/cyberinput: a plain read() ring for raw virtio-input events.
  *
- * The HDF input stack publishes an event node that no simple read() can
- * consume, so Cybermode carries its own two-file input path instead: the
- * virtio-input driver pushes each event it takes off the virtqueue with
- * CyberInputPush(), and a user program drains them with read() on
- * /dev/cyberinput, 16 bytes per record in the usual evdev layout
- * (sec, usec, type, code, value).
+ * The HDF input stack publishes an event node that a plain read() cannot
+ * drain, so Cybermode carries its own input path instead: the virtio-input
+ * driver hands every event it takes off the virtqueue to CyberInputPush(),
+ * and a user program drains them with read() on /dev/cyberinput, 16 bytes
+ * per record in the usual evdev layout (sec, usec, type, code, value).
  *
  * One producer (the virtio-input IRQ handler) and one consumer (read) share
- * the ring; no lock is needed for that shape, and a full ring drops the
- * newest event instead of stalling the interrupt.
+ * the ring, so no lock is needed; a full ring drops the newest event rather
+ * than stalling the interrupt.
  */
 
 #include "fcntl.h"
-#include "string.h"
 #include "linux/kernel.h"
 #include "fs/driver.h"
 
@@ -22,24 +20,24 @@
 #define CYBERINPUT_REC_SIZE  16
 
 struct CyberInputRec {
-    int32_t sec;
-    int32_t usec;
-    uint16_t type;
-    uint16_t code;
-    int32_t value;
+    int sec;
+    int usec;
+    unsigned short type;
+    unsigned short code;
+    int value;
 };
 
 static struct CyberInputRec g_ring[CYBERINPUT_RING_SIZE];
-static volatile uint32_t g_head;    /* next slot the producer writes */
-static volatile uint32_t g_tail;    /* next slot the consumer reads */
-static volatile uint32_t g_pushed;
-static volatile uint32_t g_dropped;
+static volatile unsigned int g_head;    /* next slot the producer writes */
+static volatile unsigned int g_tail;    /* next slot the consumer reads */
+static volatile unsigned int g_pushed;
+static volatile unsigned int g_dropped;
 static int g_registered;
 
-void CyberInputPush(uint16_t type, uint16_t code, int32_t value)
+void CyberInputPush(unsigned short type, unsigned short code, int value)
 {
-    uint32_t head = g_head;
-    uint32_t next = (head + 1U) % CYBERINPUT_RING_SIZE;
+    unsigned int head = g_head;
+    unsigned int next = (head + 1U) % CYBERINPUT_RING_SIZE;
 
     if (next == g_tail) {
         g_dropped++;
@@ -54,12 +52,12 @@ void CyberInputPush(uint16_t type, uint16_t code, int32_t value)
     g_pushed++;
 }
 
-uint32_t CyberInputPushed(void)
+unsigned int CyberInputPushed(void)
 {
     return g_pushed;
 }
 
-uint32_t CyberInputDropped(void)
+unsigned int CyberInputDropped(void)
 {
     return g_dropped;
 }
@@ -82,11 +80,19 @@ static ssize_t CyberInputRead(struct file *filep, char *buffer, size_t buflen)
 
     (void)filep;
     while ((done + CYBERINPUT_REC_SIZE) <= buflen) {
-        uint32_t tail = g_tail;
+        const unsigned char *src = NULL;
+        unsigned char *dst = NULL;
+        unsigned int tail = g_tail;
+        int i;
+
         if (tail == g_head) {
             break;
         }
-        memcpy(buffer + done, &g_ring[tail], CYBERINPUT_REC_SIZE);
+        src = (const unsigned char *)&g_ring[tail];
+        dst = (unsigned char *)(buffer + done);
+        for (i = 0; i < CYBERINPUT_REC_SIZE; i++) {
+            dst[i] = src[i];
+        }
         g_tail = (tail + 1U) % CYBERINPUT_RING_SIZE;
         done += CYBERINPUT_REC_SIZE;
     }
@@ -98,7 +104,7 @@ static ssize_t CyberInputWrite(struct file *filep, const char *buffer, size_t bu
     (void)filep;
     (void)buffer;
     (void)buflen;
-    return -EINVAL;
+    return (ssize_t)-1;
 }
 
 static int CyberInputIoctl(struct file *filep, int cmd, unsigned long arg)
@@ -106,7 +112,7 @@ static int CyberInputIoctl(struct file *filep, int cmd, unsigned long arg)
     (void)filep;
     (void)cmd;
     (void)arg;
-    return -ENOTTY;
+    return -1;
 }
 
 static const struct file_operations_vfs g_cyberInputOps = {
@@ -123,7 +129,7 @@ static const struct file_operations_vfs g_cyberInputOps = {
     NULL,             /* unlink */
 };
 
-int32_t CyberInputInit(void)
+int CyberInputInit(void)
 {
     int ret;
 
