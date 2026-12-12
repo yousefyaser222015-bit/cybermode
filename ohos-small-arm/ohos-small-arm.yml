@@ -122,7 +122,7 @@ jobs:
           IMG=swr.cn-south-1.myhuaweicloud.com/openharmony-docker/docker_oh_small:3.2
           docker pull "$IMG"
           docker run --rm -v /mnt/oh:/home/openharmony -w /home/openharmony -e PRODUCT="$PRODUCT" "$IMG" \
-            bash -lc 'set -e
+            bash -lc 'set -eo pipefail
               echo "genconfig: $(command -v genconfig)"
               if ! command -v ccache >/dev/null 2>&1; then
                 (apt-get update -qq && apt-get install -y -qq ccache) >/dev/null 2>&1 || echo "ccache not installable, building without it"
@@ -131,7 +131,11 @@ jobs:
               CC=""
               if command -v ccache >/dev/null 2>&1; then mkdir -p "$CCACHE_DIR"; ccache -z >/dev/null 2>&1 || true; CC="--ccache"; echo "ccache enabled"; fi
               [ -d prebuilts/clang/ohos/linux-x86_64/llvm ] || bash build/prebuilts_download.sh --skip-ssl
-              ./build.sh --product-name "$PRODUCT" $CC 2>&1 | tail -400
+              if ! ./build.sh --product-name "$PRODUCT" $CC 2>&1 | tail -400; then
+                echo "--- error.log ---"; cat "out/arm_virt/$PRODUCT/error.log" 2>/dev/null | tail -60
+                exit 1
+              fi
+              ls -l "out/arm_virt/$PRODUCT/bin/cybermode" || { echo "cybermode binary missing"; exit 1; }
               command -v ccache >/dev/null 2>&1 && (ccache -s || true)
               echo "--- outputs ---"; ls -la "out/arm_virt/$PRODUCT" | head -40
               ls -la "out/arm_virt/$PRODUCT/OHOS_Image.bin"; du -sh "out/arm_virt/$PRODUCT"'
@@ -152,7 +156,23 @@ jobs:
           ROOTFS="$D/rootfs"; USERFS="$D/userfs"
           [ -d "$ROOTFS" ] || ROOTFS=$(find out -maxdepth 4 -type d -name rootfs | head -1)
           [ -d "$USERFS" ] || USERFS=$(find out -maxdepth 4 -type d -name userfs | head -1)
+          if [ -z "$ROOTFS" ] || [ ! -d "$ROOTFS" ]; then
+            echo "packaging produced no rootfs, assembling one from the build output"
+            ROOTFS="$D/rootfs"
+            mkdir -p "$ROOTFS"/bin "$ROOTFS"/lib "$ROOTFS"/usr/lib "$ROOTFS"/usr/bin "$ROOTFS"/etc \
+                     "$ROOTFS"/dev "$ROOTFS"/proc "$ROOTFS"/system "$ROOTFS"/vendor "$ROOTFS"/storage/data
+            cp -a "$D"/bin/. "$ROOTFS"/bin/ 2>/dev/null || true
+            cp -a "$D"/libs/. "$ROOTFS"/lib/ 2>/dev/null || true
+            cp -a "$D"/usr/lib/. "$ROOTFS"/usr/lib/ 2>/dev/null || true
+            cp -a "$D"/usr/bin/. "$ROOTFS"/usr/bin/ 2>/dev/null || true
+            cp -a "$D"/etc/. "$ROOTFS"/etc/ 2>/dev/null || true
+            cp -a "$D"/*.so "$ROOTFS"/lib/ 2>/dev/null || true
+            chmod 0755 "$ROOTFS"/bin/* 2>/dev/null || true
+          fi
           echo "rootfs=$ROOTFS userfs=$USERFS"
+          ls "$ROOTFS"/bin | head -20
+          ls "$ROOTFS"/lib | head -10
+          test -f "$ROOTFS/bin/cybermode" || { echo "cybermode missing from rootfs"; exit 1; }
           python3 "$GITHUB_WORKSPACE/ohos-small-arm/mkimg.py" out/smallmmc.img "$ROOTFS" "$USERFS"
           ls -l out/smallmmc.img "$D/OHOS_Image.bin"
           cp "$D/OHOS_Image.bin" out/OHOS_Image.bin

@@ -37,7 +37,14 @@ PRODUCT_CONFIG = {
             ],
         },
         {"subsystem": "kernel", "components": [{"component": "liteos_a", "features": []}]},
-        {"subsystem": "hdf", "components": [{"component": "hdf_core", "features": []}]},
+        {
+            "subsystem": "hdf",
+            "components": [
+                {"component": "hdf_core", "features": []},
+                {"component": "drivers_peripheral_display", "features": []},
+                {"component": "drivers_peripheral_input", "features": []},
+            ],
+        },
         {"subsystem": "hiviewdfx", "components": [{"component": "hilog_lite", "features": []}]},
     ],
     "third_party_dir": "//third_party",
