@@ -38,7 +38,9 @@ if [ -f "$LIBS_LIST" ]; then
     done
     LIB_REMOVED=$(wc -l < "$LCMD" || echo 0)
     if [ "${LIB_REMOVED:-0}" -gt 0 ]; then
-      echo "[slim] removing $LIB_REMOVED feature libraries"
+      echo "[slim] removing $LIB_REMOVED feature libraries:"
+      sed 's|^rm /system/||' "$LCMD" | sort | tr '\n' ' ' | fold -w 180 | sed 's/^/    /'
+      echo
       debugfs -w -f "$LCMD" "$SYS" >/dev/null 2>&1 || true
     else
       echo "[slim] no feature libraries matched"

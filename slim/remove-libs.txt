@@ -1,4 +1,6 @@
-# Feature libraries for apps and hardware the demo does not have any more.
+# Hardware and phone-only libraries. Deliberately narrow: a first, wider list
+# (media library, screenshot, calendar, contacts, ringtone, updater, cast, dlp,
+# vassistant) made OpenHarmony init panic at startup, so those families stay.
 # Matched case-insensitively against file names in /system/lib64 and /system/lib
 # by scripts/cybermode-slim.sh; every removed file is listed in the build report.
 ^libbluetooth
@@ -9,38 +11,12 @@
 ^libril
 ^libtelephony
 ^telephony_
+^libsimcard
+^simcard_
 ^libcamera
 ^camera_
 ^libprint
 ^print_
 ^libcups
-^libdlp
-^dlp_
-^libcast
-^cast_
-^libvassistant
-^vassistant_
-^libphoto
-^photo_
-^libcalendar
-^calendar_
-^libcontacts
-^contacts_
-^libmms
-^mms_
-^libringtone
-^ringtone
-^libintelligent
-^intelligent_
-^libupdater
-^updater_
-^libmedialibrary
-^medialibrary
-^libspooler
-^spooler_
-^libadminprovisioning
 ^libwearable
 ^wearable_
-^libscreenshot
-^libsimcard
-^simcard_
