@@ -242,14 +242,78 @@ static struct Rect BackRect(void)
     return r;
 }
 
+/* QEMU's virt machine maps a PL031 RTC at 0x09010000; its DR register at
+ * offset 0 holds seconds since the epoch. The kernel has no RTC driver, so the
+ * app reads the register itself through /dev/mem. */
+#define RTC_BASE  0x09010000UL
+#define RTC_EPOCH_MIN 1600000000UL
+#define RTC_EPOCH_MAX 4000000000UL
+
+static volatile uint32_t *g_rtc = NULL;
+
+static int RtcTry(uint32_t off)
+{
+    int fd = open("/dev/mem", O_RDONLY);
+    void *map = NULL;
+    uint32_t v;
+
+    if (fd < 0) {
+        printf("cybermode: open /dev/mem failed: %d\n", errno);
+        return -1;
+    }
+    map = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, (off_t)off);
+    close(fd);
+    if (map == MAP_FAILED || map == NULL) {
+        printf("cybermode: mmap rtc offset 0x%x failed: %d\n", off, errno);
+        return -1;
+    }
+    v = *(volatile uint32_t *)map;
+    printf("cybermode: rtc offset 0x%x reads %u\n", off, v);
+    if (v < RTC_EPOCH_MIN || v > RTC_EPOCH_MAX) {
+        munmap(map, 4096);
+        return -1;
+    }
+    g_rtc = (volatile uint32_t *)map;
+    return 0;
+}
+
+static void RtcOpen(void)
+{
+    /* mmap offset is bytes here; try the page number too in case this kernel
+     * wants the offset already shifted. The value check tells us which won. */
+    if (RtcTry((uint32_t)RTC_BASE) == 0) {
+        return;
+    }
+    if (RtcTry((uint32_t)(RTC_BASE >> 12)) == 0) {
+        return;
+    }
+    printf("cybermode: pl031 rtc not readable, clock falls back\n");
+}
+
+static time_t RtcNow(void)
+{
+    uint32_t v;
+    if (g_rtc == NULL) {
+        return 0;
+    }
+    v = g_rtc[0];
+    if (v < RTC_EPOCH_MIN || v > RTC_EPOCH_MAX) {
+        return 0;
+    }
+    return (time_t)v;
+}
+
 static void ClockText(char *buf, size_t len)
 {
-    time_t now = time(NULL);
+    time_t now = RtcNow();
+    if (now == 0) {
+        now = time(NULL);
+    }
     if (now > 1600000000) {
         struct tm tmv;
         struct tm *t = localtime_r(&now, &tmv);
         if (t != NULL) {
-            snprintf(buf, len, "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
+            snprintf(buf, len, "%02d:%02d:%02d UTC", t->tm_hour, t->tm_min, t->tm_sec);
             return;
         }
     }
@@ -333,13 +397,13 @@ static void DrawTileScreen(int which)
             case 2:
                 snprintf(line, sizeof(line), "%s",
                          i == 0 ? "VIRTIO-TABLET AND VIRTIO-KEYBOARD" :
-                         i == 1 ? "HDF INPUT EVENT NODE READ DIRECTLY" :
+                         i == 1 ? "READ() ON THE /DEV/CYBERINPUT RING" :
                          i == 2 ? "POINTER HIT-TESTS OUR OWN RECTS" :
                                   "NO SERVICE MANAGER IN THE PATH");
                 break;
             default:
                 snprintf(line, sizeof(line), "%s",
-                         i == 0 ? "CLOCK FROM THE GUEST CLOCK" :
+                         i == 0 ? "PL031 RTC READ VIA /DEV/MEM" :
                          i == 1 ? "FALLS BACK TO UPTIME IF UNSET" :
                          i == 2 ? "DRAWN WITH OUR 5X7 BLOCK FONT" :
                                   "EVERY FRAME IS A FULL REDRAW");
@@ -531,6 +595,8 @@ int main(void)
     }
     g_fb = (uint32_t *)map;
     printf("cybermode: /dev/fb0 mapped at %p, %dx%d\n", map, WIDTH, HEIGHT);
+
+    RtcOpen();
 
     pthread_t th;
     pthread_create(&th, NULL, InputThread, NULL);
