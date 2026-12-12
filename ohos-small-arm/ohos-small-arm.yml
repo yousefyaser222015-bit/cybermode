@@ -69,7 +69,8 @@ jobs:
         timeout-minutes: 90
         run: |
           set -euo pipefail
-          sudo mkdir -p /mnt/oh && sudo chown "$USER" /mnt/oh
+          sudo mkdir -p /mnt/oh /mnt/openharmony_prebuilts
+          sudo chown "$USER" /mnt /mnt/oh /mnt/openharmony_prebuilts
           cd /mnt/oh
           repo init -u https://gitcode.com/openharmony/manifest.git -b "$OH_BRANCH" --no-repo-verify --depth=1
           repo sync -c --no-tags -j 8
