@@ -24,3 +24,5 @@ desktop does not come up. The installer erases the disk you pick.
 
 Download `cybermode-1.1-lite-x86_64.iso.xz` (523,005,100 bytes), then:
 `unxz cybermode-1.1-lite-x86_64.iso.xz`
+
+Verified: ISO sha256 45c3bade4cbfd2857fcd7c149650d7a267a39f353ebb385aadf19112acbaf7c8.
