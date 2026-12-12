@@ -107,6 +107,21 @@ jobs:
           cp "$GITHUB_WORKSPACE/ohos-small-arm/cybermode_ui.cpp" "$APP"
           head -5 "$APP"
 
+      - name: Syntax-check the Cybermode app against the real ui_lite headers
+        if: inputs.cybermode != '0'
+        run: |
+          set -euo pipefail
+          cd /mnt/oh
+          INC="-I foundation/arkui/ui_lite/interfaces/kits \
+               -I foundation/arkui/ui_lite/interfaces/innerkits \
+               -I foundation/graphic/graphic_utils_lite/interfaces/kits \
+               -I foundation/graphic/graphic_utils_lite/interfaces/innerkits \
+               -I foundation/hiviewdfx/hilog_lite/interfaces/native/innerkits \
+               -I third_party/bounds_checking_function/include"
+          g++ -fsyntax-only -std=c++17 $INC \
+            vendor/ohemu/$PRODUCT/apps/src/sample_ui.cpp
+          echo "cybermode app parses against the tree's own headers"
+
       - name: Build ${{ env.PRODUCT }}
         timeout-minutes: 180
         run: |
