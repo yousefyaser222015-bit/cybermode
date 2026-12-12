@@ -65,7 +65,7 @@ static volatile int g_inputFd = -1;
 static char g_inputName[64] = "none";
 
 static const char *kTileNames[TILE_COUNT] = {"DISPLAY", "KERNEL", "INPUT", "CLOCK"};
-static const char *kTileValues[TILE_COUNT] = {"FB0 960X480", "LITEOS-A", "VIRTIO", "LOCAL"};
+static const char *kTileValues[TILE_COUNT] = {"FB0 960X480", "LITEOS-A", "VIRTIO", "CAIRO"};
 
 /* ---------- drawing ---------- */
 
@@ -303,6 +303,116 @@ static time_t RtcNow(void)
     return (time_t)v;
 }
 
+static const char *kWday[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+static const char *kMon[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                               "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+
+/* Africa/Cairo, spelled out because the image carries no timezone database:
+ * UTC+2 all year, UTC+3 from 00:00 on the last Friday of April (local) until
+ * the end of the last Thursday of October. */
+#define CAIRO_STD_OFFSET 7200
+#define CAIRO_DST_OFFSET 10800
+
+static long DaysFromCivil(int y, int m, int d)
+{
+    long era;
+    unsigned yoe, doy, doe;
+
+    y -= (m <= 2);
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (unsigned)(y - era * 400);
+    doy = (153U * (unsigned)(m + (m > 2 ? -3 : 9)) + 2U) / 5U + (unsigned)d - 1U;
+    doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    return era * 146097L + (long)doe - 719468L;
+}
+
+static void CivilFromDays(long z, int *y, int *m, int *d)
+{
+    long era;
+    unsigned doe, yoe, doy, mp;
+    int yy, mm, dd;
+
+    z += 719468L;
+    era = (z >= 0 ? z : z - 146096L) / 146097L;
+    doe = (unsigned)(z - era * 146097L);
+    yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+    yy = (int)yoe + (int)era * 400;
+    doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+    mp = (5U * doy + 2U) / 153U;
+    dd = (int)(doy - (153U * mp + 2U) / 5U + 1U);
+    mm = (int)(mp + (mp < 10U ? 3U : (unsigned)-9));
+    *y = yy + (mm <= 2);
+    *m = mm;
+    *d = dd;
+}
+
+static int WeekdayFromDays(long days)
+{
+    int wd = (int)((days + 4L) % 7L);
+    return wd < 0 ? wd + 7 : wd;
+}
+
+/* day number of the last given weekday (0=Sun) in a month */
+static long LastWeekdayOfMonth(int year, int month, int weekday)
+{
+    long first;
+    long last;
+    int nextYear = year;
+    int nextMonth = month + 1;
+    int back;
+
+    if (nextMonth > 12) {
+        nextMonth = 1;
+        nextYear++;
+    }
+    first = DaysFromCivil(year, month, 1);
+    (void)first;
+    last = DaysFromCivil(nextYear, nextMonth, 1) - 1;
+    back = (WeekdayFromDays(last) - weekday + 7) % 7;
+    return last - back;
+}
+
+static int CairoOffset(time_t utc)
+{
+    long days = (long)(utc / 86400);
+    int y, m, d;
+    long dstStartDay, dstEndDay;
+    time_t dstStart, dstEnd;
+
+    CivilFromDays(days, &y, &m, &d);
+    dstStartDay = LastWeekdayOfMonth(y, 4, 5);   /* last Friday of April */
+    dstEndDay = LastWeekdayOfMonth(y, 10, 4);    /* last Thursday of October */
+    dstStart = (time_t)(dstStartDay * 86400L - CAIRO_STD_OFFSET);
+    dstEnd = (time_t)((dstEndDay + 1L) * 86400L - CAIRO_DST_OFFSET);
+    if (utc >= dstStart && utc < dstEnd) {
+        return CAIRO_DST_OFFSET;
+    }
+    return CAIRO_STD_OFFSET;
+}
+
+static void CairoNow(time_t utc, struct tm *out, int *offset)
+{
+    int off = CairoOffset(utc);
+    time_t local = utc + off;
+    long days = (long)(local / 86400);
+    long secs = (long)(local % 86400);
+    int y, m, d;
+
+    CivilFromDays(days, &y, &m, &d);
+    out->tm_year = y - 1900;
+    out->tm_mon = m - 1;
+    out->tm_mday = d;
+    out->tm_hour = (int)(secs / 3600);
+    out->tm_min = (int)((secs % 3600) / 60);
+    out->tm_sec = (int)(secs % 60);
+    out->tm_wday = WeekdayFromDays(days);
+    out->tm_yday = 0;
+    out->tm_isdst = (off == CAIRO_DST_OFFSET) ? 1 : 0;
+    if (offset != NULL) {
+        *offset = off;
+    }
+}
+
 static void ClockText(char *buf, size_t len)
 {
     time_t now = RtcNow();
@@ -310,12 +420,11 @@ static void ClockText(char *buf, size_t len)
         now = time(NULL);
     }
     if (now > 1600000000) {
-        struct tm tmv;
-        struct tm *t = localtime_r(&now, &tmv);
-        if (t != NULL) {
-            snprintf(buf, len, "%02d:%02d:%02d UTC", t->tm_hour, t->tm_min, t->tm_sec);
-            return;
-        }
+        struct tm lt;
+        CairoNow(now, &lt, NULL);
+        snprintf(buf, len, "%s %02d %s %02d:%02d", kWday[lt.tm_wday % 7], lt.tm_mday,
+                 kMon[lt.tm_mon % 12], lt.tm_hour, lt.tm_min);
+        return;
     }
     snprintf(buf, len, "T+%05lus", (unsigned long)now);
 }
@@ -397,17 +506,39 @@ static void DrawTileScreen(int which)
             case 2:
                 snprintf(line, sizeof(line), "%s",
                          i == 0 ? "VIRTIO-TABLET AND VIRTIO-KEYBOARD" :
-                         i == 1 ? "READ() ON THE /DEV/CYBERINPUT RING" :
+                         i == 1 ? "READ ON THE /DEV/CYBERINPUT RING" :
                          i == 2 ? "POINTER HIT-TESTS OUR OWN RECTS" :
                                   "NO SERVICE MANAGER IN THE PATH");
                 break;
-            default:
-                snprintf(line, sizeof(line), "%s",
-                         i == 0 ? "PL031 RTC READ VIA /DEV/MEM" :
-                         i == 1 ? "FALLS BACK TO UPTIME IF UNSET" :
-                         i == 2 ? "DRAWN WITH OUR 5X7 BLOCK FONT" :
-                                  "EVERY FRAME IS A FULL REDRAW");
+            default: {
+                time_t utc = RtcNow();
+                struct tm lt;
+                struct tm gt;
+                int off = CAIRO_STD_OFFSET;
+
+                if (utc == 0) {
+                    utc = time(NULL);
+                }
+                CairoNow(utc, &lt, &off);
+                if (gmtime_r(&utc, &gt) == NULL) {
+                    gt = lt;
+                }
+                if (i == 0) {
+                    snprintf(line, sizeof(line), "LOCAL AFRICA/CAIRO UTC+%d%s", off / 3600,
+                             (off == CAIRO_DST_OFFSET) ? " DST" : "");
+                } else if (i == 1) {
+                    snprintf(line, sizeof(line), "%s %02d %s %04d  %02d:%02d:%02d",
+                             kWday[lt.tm_wday % 7], lt.tm_mday, kMon[lt.tm_mon % 12],
+                             lt.tm_year + 1900, lt.tm_hour, lt.tm_min, lt.tm_sec);
+                } else if (i == 2) {
+                    snprintf(line, sizeof(line), "UTC %s %02d %s %04d  %02d:%02d:%02d",
+                             kWday[gt.tm_wday % 7], gt.tm_mday, kMon[gt.tm_mon % 12],
+                             gt.tm_year + 1900, gt.tm_hour, gt.tm_min, gt.tm_sec);
+                } else {
+                    snprintf(line, sizeof(line), "PL031 RTC VIA /DEV/MEM");
+                }
                 break;
+            }
         }
         DrawText(line, 160, y + 14, 2, 3, C_TEXT);
     }
