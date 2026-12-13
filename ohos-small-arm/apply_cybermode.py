@@ -23,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_APP = os.path.join(HERE, "cybermode_fb.c")
 SRC_HTTPS_APP = os.path.join(HERE, "cybermode_https.c")
 SRC_HTTPS_H = os.path.join(HERE, "cybermode_https.h")
+SRC_BROWSER_APP = os.path.join(HERE, "cybermode_browser.c")
+SRC_BROWSER_H = os.path.join(HERE, "cybermode_browser.h")
 SRC_TEST_CA_H = os.path.join(HERE, "cybermode_test_ca.h")
 SRC_PUBLIC_CA_PEM = os.path.join(HERE, "test-fixtures/isrg-root-x1.pem")
 PUBLIC_TEST_HOST = "valid.x1.test-certs.letsencrypt.org"
@@ -72,7 +74,7 @@ lite_component("apps") {
 }
 
 executable("cybermode") {
-  sources = [ "src/cybermode_fb.c", "src/cybermode_https.c" ]
+  sources = [ "src/cybermode_fb.c", "src/cybermode_https.c", "src/cybermode_browser.c" ]
   cflags = [ "-O2", "-Wall", "-Wno-unused-parameter" ]
   deps = [ "//third_party/mbedtls:mbedtls_shared" ]
   ldflags = [ "-lpthread" ]
@@ -231,10 +233,12 @@ def main():
     shutil.copyfile(SRC_APP, os.path.join(PRODUCT, "apps/src/cybermode_fb.c"))
     shutil.copyfile(SRC_HTTPS_APP, os.path.join(PRODUCT, "apps/src/cybermode_https.c"))
     shutil.copyfile(SRC_HTTPS_H, os.path.join(PRODUCT, "apps/src/cybermode_https.h"))
+    shutil.copyfile(SRC_BROWSER_APP, os.path.join(PRODUCT, "apps/src/cybermode_browser.c"))
+    shutil.copyfile(SRC_BROWSER_H, os.path.join(PRODUCT, "apps/src/cybermode_browser.h"))
     shutil.copyfile(SRC_TEST_CA_H, os.path.join(PRODUCT, "apps/src/cybermode_test_ca.h"))
     with open(os.path.join(PRODUCT, "apps/BUILD.gn"), "w") as f:
         f.write(APPS_BUILD_GN)
-    print("app: framebuffer desktop + local/public verified HTTPS text probes as /bin/cybermode")
+    print("app: framebuffer desktop + HTTPS text browser and probes as /bin/cybermode")
 
     with open(os.path.join(PRODUCT, "init_configs/init_liteos_a_arm_virt.cfg"), "w") as f:
         json.dump(INIT_CFG, f, indent=2)

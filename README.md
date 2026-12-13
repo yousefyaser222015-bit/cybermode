@@ -133,7 +133,7 @@ This repository is a fork of [`dlnraja/harmonyos-x64`](https://github.com/dlnraj
 
 ## Also in this repo: Cybermode Lite Desktop on QEMU ARM
 
-The `ohos-small-arm` branch builds OpenHarmony 5.0.3 LiteOS-A for QEMU ARM with a direct-framebuffer desktop and lightweight Notes, Calculator, Files, Clock, and System screens. It has no compositor or window manager. Its Web tile is an offline information page because the product currently has no network device or web-rendering engine.
+The `ohos-small-arm` branch builds OpenHarmony 5.0.3 LiteOS-A for QEMU ARM with a direct-framebuffer desktop and lightweight Notes, Calculator, Files, Clock, System, and HTTPS text-browser screens. It has no compositor or window manager; Web accepts an HTTPS address, validates it with the embedded ISRG Root X1, converts basic HTML to readable text, and supports keyboard scrolling. It is intentionally not a JavaScript/CSS graphical browser.
 
 - [ARM build and usage guide](ohos-small-arm/README.md)
 - [ARM source and QEMU workflow](https://github.com/yousefyaser222015-bit/cybermode/tree/ohos-small-arm/ohos-small-arm)

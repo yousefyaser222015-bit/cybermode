@@ -28,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <mbedtls/platform_time.h>
+#include "cybermode_browser.h"
 #include "cybermode_https.h"
 
 #define FB_PATH "/dev/fb0"
@@ -74,7 +75,7 @@ static char g_inputName[64] = "none";
 
 static const char *kTileNames[TILE_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "WEB", "SYSTEM"};
 static const char *kTileValues[TILE_COUNT] = {
-    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "WEB STATUS", "ABOUT"
+    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "HTTPS TEXT", "ABOUT"
 };
 
 static char g_notes[1024];
@@ -99,6 +100,17 @@ static volatile int g_webStatus = 0;
 static volatile int g_publicRoute = 0;
 static char g_webText[256] = "WAITING FOR PUBLIC HTTPS TEST";
 static pthread_mutex_t g_webMutex = PTHREAD_MUTEX_INITIALIZER;
+#define BROWSER_BODY_CAP 8192
+#define BROWSER_TEXT_CAP 6144
+static char g_browserAddress[CYBERMODE_BROWSER_MAX_URL] =
+    "https://valid.x1.test-certs.letsencrypt.org/";
+static char g_browserText[BROWSER_TEXT_CAP] = "CLICK THE ADDRESS BAR, TYPE A HOST, THEN PRESS ENTER";
+static char g_browserStatus[64] = "HTTPS ONLY - READY";
+static int g_browserLoading = 0;
+static int g_browserEditing = 0;
+static unsigned int g_browserScroll = 0;
+static pthread_mutex_t g_browserMutex = PTHREAD_MUTEX_INITIALIZER;
+static void StartBrowserLoad(void);
 
 /* ---------- drawing ---------- */
 
@@ -647,7 +659,13 @@ static char KeyCharacter(int code)
         return ' ';
     }
     if (code == 12) {
-        return '-';
+        return g_shift ? '_' : '-';
+    }
+    if (code == 39) {
+        return g_shift ? ':' : ';';
+    }
+    if (code == 53) {
+        return g_shift ? '?' : '/';
     }
     if (code == 52) {
         return '.';
@@ -662,6 +680,7 @@ static char KeyCharacter(int code)
 
 static void AppKey(int code)
 {
+    int browser_editing = 0;
     if (g_screen == 1) {
         if (code == 14) {
             NoteBackspace();
@@ -691,6 +710,55 @@ static void AppKey(int code)
             CalcInput('=');
         } else if (code == 46) {
             CalcInput('C');
+        }
+    } else if (g_screen == 5) {
+        pthread_mutex_lock(&g_browserMutex);
+        browser_editing = g_browserEditing;
+        pthread_mutex_unlock(&g_browserMutex);
+        if (code == 28 || code == 96) {
+            pthread_mutex_lock(&g_browserMutex);
+            g_browserEditing = 0;
+            pthread_mutex_unlock(&g_browserMutex);
+            StartBrowserLoad();
+        } else if (browser_editing) {
+            pthread_mutex_lock(&g_browserMutex);
+            if (code == 14) {
+                size_t length = strlen(g_browserAddress);
+                if (length > 0) {
+                    g_browserAddress[length - 1] = '\0';
+                }
+            } else {
+                char c = KeyCharacter(code);
+                size_t length = strlen(g_browserAddress);
+                if (!g_shift && c >= 'A' && c <= 'Z') {
+                    c = (char)(c - 'A' + 'a');
+                }
+                if (c != '\0' && length + 1 < sizeof(g_browserAddress) &&
+                    ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' ||
+                     c == ':' || c == '/' || c == '?' || c == ';')) {
+                    g_browserAddress[length] = c;
+                    g_browserAddress[length + 1] = '\0';
+                }
+            }
+            pthread_mutex_unlock(&g_browserMutex);
+        } else if (code == 19) {
+            StartBrowserLoad();
+        } else if (code == 103 || code == 104) {
+            pthread_mutex_lock(&g_browserMutex);
+            g_browserScroll = g_browserScroll > (code == 104 ? 8U : 1U) ?
+                              g_browserScroll - (code == 104 ? 8U : 1U) : 0;
+            pthread_mutex_unlock(&g_browserMutex);
+        } else if (code == 108 || code == 109) {
+            pthread_mutex_lock(&g_browserMutex);
+            if (g_browserScroll < 1000U - (code == 109 ? 8U : 1U)) {
+                g_browserScroll += code == 109 ? 8U : 1U;
+            }
+            pthread_mutex_unlock(&g_browserMutex);
+        } else if (code == 102) {
+            pthread_mutex_lock(&g_browserMutex);
+            g_browserScroll = 0;
+            pthread_mutex_unlock(&g_browserMutex);
         }
     }
 }
@@ -1077,70 +1145,193 @@ static void *HttpsFetchThread(void *arg)
     return NULL;
 }
 
+static void *BrowserFetchThread(void *arg)
+{
+    char url[CYBERMODE_BROWSER_MAX_URL];
+    char normalized[CYBERMODE_BROWSER_MAX_URL];
+    char host[128];
+    char path[512];
+    uint16_t port = 443;
+    char body[BROWSER_BODY_CAP];
+    char text[BROWSER_TEXT_CAP];
+    size_t text_length = 0;
+    int result;
+
+    (void)arg;
+    pthread_mutex_lock(&g_browserMutex);
+    snprintf(url, sizeof(url), "%s", g_browserAddress);
+    pthread_mutex_unlock(&g_browserMutex);
+
+    if (CybermodeBrowserParseUrl(url, host, sizeof(host), &port, path, sizeof(path),
+                                 normalized, sizeof(normalized)) != 0) {
+        result = -1;
+    } else {
+        printf("cybermode: browser GET %s\n", normalized);
+        result = CybermodeHttpsFetchPage(host, port, path, body, sizeof(body));
+        if (result == 0) {
+            text_length = CybermodeBrowserHtmlToText(body, strlen(body), text, sizeof(text));
+            if (text_length == 0) {
+                snprintf(text, sizeof(text), "PAGE LOADED - NO READABLE TEXT");
+            }
+        }
+    }
+
+    pthread_mutex_lock(&g_browserMutex);
+    if (result == 0) {
+        snprintf(g_browserAddress, sizeof(g_browserAddress), "%s", normalized);
+        snprintf(g_browserText, sizeof(g_browserText), "%s", text);
+        snprintf(g_browserStatus, sizeof(g_browserStatus), "SECURE HTTPS - ISRG ROOT X1");
+        g_browserScroll = 0;
+    } else {
+        snprintf(g_browserText, sizeof(g_browserText),
+                 "PAGE LOAD FAILED. CHECK DNS, NETWORK, URL, OR CERTIFICATE.");
+        snprintf(g_browserStatus, sizeof(g_browserStatus), "HTTPS REQUEST FAILED");
+    }
+    g_browserLoading = 0;
+    pthread_mutex_unlock(&g_browserMutex);
+    if (result == 0) {
+        printf("cybermode: browser page loaded (verified HTTPS)\n");
+        printf("cybermode: browser text %.70s\n", text);
+    } else {
+        printf("cybermode: browser page failed (DNS/TLS/HTTP)\n");
+    }
+    return NULL;
+}
+
+static void StartBrowserLoad(void)
+{
+    char url[CYBERMODE_BROWSER_MAX_URL];
+    char normalized[CYBERMODE_BROWSER_MAX_URL];
+    char host[128];
+    char path[512];
+    uint16_t port = 443;
+    pthread_t thread;
+
+    pthread_mutex_lock(&g_browserMutex);
+    if (g_browserLoading) {
+        pthread_mutex_unlock(&g_browserMutex);
+        return;
+    }
+    snprintf(url, sizeof(url), "%s", g_browserAddress);
+    pthread_mutex_unlock(&g_browserMutex);
+
+    if (CybermodeBrowserParseUrl(url, host, sizeof(host), &port, path, sizeof(path),
+                                 normalized, sizeof(normalized)) != 0) {
+        pthread_mutex_lock(&g_browserMutex);
+        snprintf(g_browserStatus, sizeof(g_browserStatus), "INVALID HTTPS ADDRESS");
+        snprintf(g_browserText, sizeof(g_browserText),
+                 "USE A HOSTNAME OR HTTPS URL. PLAIN HTTP IS DISABLED.");
+        pthread_mutex_unlock(&g_browserMutex);
+        return;
+    }
+    pthread_mutex_lock(&g_browserMutex);
+    snprintf(g_browserAddress, sizeof(g_browserAddress), "%s", normalized);
+    snprintf(g_browserStatus, sizeof(g_browserStatus), "LOADING - VERIFYING HTTPS CERTIFICATE");
+    snprintf(g_browserText, sizeof(g_browserText), "CONNECTING TO %s", host);
+    g_browserLoading = 1;
+    g_browserEditing = 0;
+    g_browserScroll = 0;
+    pthread_mutex_unlock(&g_browserMutex);
+    if (pthread_create(&thread, NULL, BrowserFetchThread, NULL) != 0) {
+        pthread_mutex_lock(&g_browserMutex);
+        g_browserLoading = 0;
+        snprintf(g_browserStatus, sizeof(g_browserStatus), "COULD NOT START REQUEST");
+        pthread_mutex_unlock(&g_browserMutex);
+        return;
+    }
+    pthread_detach(thread);
+}
+
+static unsigned int BrowserLineCount(const char *text)
+{
+    unsigned int lines = 0;
+    const char *p = text;
+    if (*p == '\0') {
+        return 1;
+    }
+    while (*p != '\0') {
+        size_t length = 0;
+        while (*p != '\0' && *p != '\n') {
+            p++;
+            length++;
+        }
+        lines += (unsigned int)((length + 63) / 64);
+        if (length == 0) {
+            lines++;
+        }
+        if (*p == '\n') {
+            p++;
+        }
+    }
+    return lines;
+}
+
 static void DrawWebScreen(void)
 {
+    char address[CYBERMODE_BROWSER_MAX_URL];
+    char addressLine[56];
+    char text[BROWSER_TEXT_CAP];
+    char status[64];
+    unsigned int total;
+    unsigned int line_number = 0;
+    unsigned int shown = 0;
+    unsigned int scroll;
+    int editing;
     const char *p;
-    int y;
-    int webStatus;
-    int localStatus;
-    int publicRoute;
-    char webText[sizeof(g_webText)];
-    pthread_mutex_lock(&g_webMutex);
-    webStatus = g_webStatus;
-    localStatus = g_localHttpsStatus;
-    publicRoute = g_publicRoute;
-    snprintf(webText, sizeof(webText), "%s", g_webText);
-    pthread_mutex_unlock(&g_webMutex);
+    pthread_mutex_lock(&g_browserMutex);
+    snprintf(address, sizeof(address), "%s", g_browserAddress);
+    snprintf(text, sizeof(text), "%s", g_browserText);
+    snprintf(status, sizeof(status), "%s", g_browserStatus);
+    editing = g_browserEditing;
+    scroll = g_browserScroll;
+    pthread_mutex_unlock(&g_browserMutex);
     DrawAppHeader(4);
-    FillRect(72, 158, WIDTH - 144, 46, C_PANEL);
-    StrokeRect(72, 158, WIDTH - 144, 46, C_EDGE);
-    DrawText("HTTPS://VALID.X1.TEST-CERTS.LETSENCRYPT.ORG/", 92, 174, 2, 2, C_TEXT);
-    FillRect(72, 226, WIDTH - 144, 170, C_PANEL);
-    StrokeRect(72, 226, WIDTH - 144, 170, C_EDGE);
-    DrawText("PUBLIC HTTPS TEXT PROBE", 100, 242, 3, 4, C_ACCENT);
-    if (g_netProbeStatus > 0) {
-        DrawText("QEMU TCP PATH: PASSED", 100, 270, 2, 3, C_TEXT);
-    } else if (g_netProbeStatus < 0) {
-        DrawText("QEMU TCP PATH: FAILED", 100, 270, 2, 3, C_WARN);
-    } else {
-        DrawText("TESTING QEMU TCP PATH...", 100, 270, 2, 3, C_TEXT);
+    FillRect(72, 150, WIDTH - 144, 44, C_PANEL);
+    StrokeRect(72, 150, WIDTH - 144, 44, C_EDGE);
+    DrawText("URL", 84, 166, 2, 3, C_ACCENT);
+    snprintf(addressLine, sizeof(addressLine), "%.52s", address);
+    DrawText(addressLine, 132, 166, 2, 2, editing ? C_ACCENT : C_TEXT);
+    FillRect(810, 150, 78, 44, C_PANEL_HI);
+    StrokeRect(810, 150, 78, 44, C_ACCENT);
+    DrawText("GO", 834, 166, 2, 3, C_TEXT);
+    DrawText(status, 84, 204, 2, 2, C_ACCENT);
+    if (editing) {
+        DrawText("EDITING ADDRESS - ENTER TO LOAD", 540, 204, 2, 2, C_MUTED);
     }
-    if (localStatus > 0) {
-        DrawText("LOCAL TLS FIXTURE: PASSED", 100, 294, 2, 3, C_MUTED);
-    } else if (localStatus < 0) {
-        DrawText("LOCAL TLS FIXTURE: FAILED", 100, 294, 2, 3, C_WARN);
-    } else {
-        DrawText("LOCAL TLS FIXTURE: PENDING", 100, 294, 2, 3, C_MUTED);
+    FillRect(72, 226, WIDTH - 144, 184, C_PANEL);
+    StrokeRect(72, 226, WIDTH - 144, 184, C_EDGE);
+    DrawText("PAGE TEXT", 88, 234, 2, 3, C_ACCENT);
+    total = BrowserLineCount(text);
+    if (scroll > (total > 8 ? total - 8 : 0)) {
+        scroll = total > 8 ? total - 8 : 0;
     }
-    if (webStatus > 0) {
-        if (publicRoute == 1) {
-            DrawText("PUBLIC DNS + CA HOST DATE: PASSED", 100, 318, 2, 2, C_ACCENT);
-        } else {
-            DrawText("PUBLIC IP + CA HOST DATE: PASSED", 100, 318, 2, 2, C_ACCENT);
+    {
+        char count[32];
+        unsigned int end = scroll + 8 < total ? scroll + 8 : total;
+        snprintf(count, sizeof(count), "LINES %u-%u/%u", scroll + 1, end, total);
+        DrawTextRight(count, 872, 234, 2, 2, C_MUTED);
+    }
+    p = text;
+    while (*p != '\0' && shown < 8) {
+        char line[65];
+        int length = 0;
+        while (*p != '\0' && *p != '\n' && length < 64) {
+            line[length++] = *p++;
         }
-        DrawText("RAW PAGE TEXT:", 100, 340, 2, 3, C_TEXT);
-        p = webText;
-        y = 360;
-        while (*p != '\0' && y <= 390) {
-            char line[60];
-            int n = 0;
-            while (*p != '\0' && *p != '\n' && n < 58) {
-                line[n++] = *p++;
-            }
-            if (*p == '\n') {
-                p++;
-            }
-            line[n] = '\0';
-            DrawText(line, 100, y, 2, 2, C_TEXT);
-            y += 20;
+        if (*p == '\n') {
+            p++;
         }
-    } else if (webStatus < 0) {
-        DrawText("PUBLIC HTTPS TEST FAILED", 100, 322, 2, 3, C_WARN);
-        DrawText("CHECK QEMU DNS OR OUTBOUND TCP", 100, 350, 2, 3, C_MUTED);
-    } else {
-        DrawText("VERIFYING PUBLIC DNS/TLS...", 100, 322, 2, 3, C_TEXT);
+        line[length] = '\0';
+        if (line_number++ >= scroll) {
+            DrawText(line, 90, 252 + (int)shown * 18, 2, 2, C_TEXT);
+            shown++;
+        }
     }
-    DrawText("RAW TEXT ONLY - NO HTML ENGINE", 100, 412, 2, 2, C_MUTED);
+    if (shown == 0) {
+        DrawText("NO PAGE TEXT", 90, 252, 2, 2, C_MUTED);
+    }
+    DrawText("CLICK URL TO EDIT - ENTER LOADS - UP/DOWN SCROLL - ESC HOME",
+             84, 416, 2, 2, C_MUTED);
 }
 
 static void DrawClockScreen(void)
@@ -1394,6 +1585,26 @@ static void HandleClick(int x, int y)
             } else {
                 OpenFilePreview(row);
             }
+        } else {
+            struct Rect back = BackRect();
+            if (InRect(&back, x, y) || y >= 444) {
+                printf("cybermode: back to desktop\n");
+                g_screen = 0;
+            }
+        }
+    } else if (g_screen == 5) {
+        if (y >= 150 && y < 194 && x >= 810 && x < 888) {
+            StartBrowserLoad();
+        } else if (y >= 150 && y < 194 && x >= 72 && x < 804) {
+            pthread_mutex_lock(&g_browserMutex);
+            if (!g_browserLoading) {
+                g_browserAddress[0] = '\0';
+                g_browserEditing = 1;
+                snprintf(g_browserStatus, sizeof(g_browserStatus), "TYPE HTTPS ADDRESS");
+                snprintf(g_browserText, sizeof(g_browserText),
+                         "ENTER A HOSTNAME OR HTTPS URL, THEN PRESS ENTER");
+            }
+            pthread_mutex_unlock(&g_browserMutex);
         } else {
             struct Rect back = BackRect();
             if (InRect(&back, x, y) || y >= 444) {

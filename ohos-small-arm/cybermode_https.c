@@ -1,7 +1,6 @@
 /*
- * Small HTTPS smoke clients for Cybermode's QEMU test image.
- * One path targets the local CI fixture; the other fetches one public
- * Let's Encrypt test page. Neither is a general browser or a system CA store.
+ * HTTPS text client for Cybermode plus local and public QEMU smoke probes.
+ * TLS trust is intentionally limited to the embedded ISRG Root X1 CA.
  */
 #include "cybermode_https.h"
 #include "cybermode_test_ca.h"
@@ -9,6 +8,7 @@
 #include "cybermode_public_target.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -29,8 +29,8 @@
 #define PUBLIC_TEST_HOST "valid.x1.test-certs.letsencrypt.org"
 #define PUBLIC_TEST_PORT 443
 #define QEMU_DNS_ADDR "10.0.2.3"
-#define MAX_HTTP_RESPONSE 4096
-#define MAX_HTTP_REQUEST 384
+#define MAX_HTTP_RESPONSE 16384
+#define MAX_HTTP_REQUEST 768
 #define MAX_DNS_PACKET 2048
 
 static int SocketSend(void *ctx, const unsigned char *buf, size_t len)
@@ -209,15 +209,113 @@ static void FormatIpv4(uint32_t address, char *out, size_t out_capacity)
                    (unsigned)(host_order & 0xff));
 }
 
+static int StartsWithCaseInsensitive(const char *text, size_t text_len, const char *prefix)
+{
+    size_t i;
+    for (i = 0; prefix[i] != '\0'; i++) {
+        if (i >= text_len || tolower((unsigned char)text[i]) !=
+                             tolower((unsigned char)prefix[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int HeaderIsChunked(const char *response, size_t header_len)
+{
+    size_t pos = 0;
+    while (pos < header_len) {
+        size_t end = pos;
+        size_t colon = pos;
+        while (end + 1 < header_len && !(response[end] == '\r' && response[end + 1] == '\n')) {
+            if (response[end] == ':' && colon == pos) {
+                colon = end;
+            }
+            end++;
+        }
+        if (colon > pos && end > colon &&
+            StartsWithCaseInsensitive(response + pos, colon - pos, "transfer-encoding")) {
+            size_t value = colon + 1;
+            while (value < end && (response[value] == ' ' || response[value] == '\t')) {
+                value++;
+            }
+            if (StartsWithCaseInsensitive(response + value, end - value, "chunked")) {
+                return 1;
+            }
+        }
+        pos = end + 2;
+    }
+    return 0;
+}
+
+static int DecodeChunked(const char *body, size_t body_len, char *out, size_t out_capacity)
+{
+    size_t pos = 0;
+    size_t used = 0;
+    while (pos < body_len) {
+        unsigned long chunk_size = 0;
+        size_t digits = 0;
+        while (pos < body_len && body[pos] != '\r' && body[pos] != ';') {
+            unsigned char c = (unsigned char)body[pos++];
+            int value;
+            if (isdigit(c)) {
+                value = c - '0';
+            } else if (tolower(c) >= 'a' && tolower(c) <= 'f') {
+                value = tolower(c) - 'a' + 10;
+            } else {
+                return 0;
+            }
+            chunk_size = chunk_size * 16UL + (unsigned long)value;
+            if (chunk_size > body_len) {
+                return 0;
+            }
+            digits++;
+        }
+        if (pos < body_len && body[pos] == ';') {
+            while (pos < body_len && body[pos] != '\r') {
+                pos++;
+            }
+        }
+        if (digits == 0 || pos + 1 >= body_len || body[pos] != '\r' || body[pos + 1] != '\n') {
+            return 0;
+        }
+        pos += 2;
+        if (chunk_size == 0) {
+            if (out_capacity == 0) {
+                return 0;
+            }
+            out[used] = '\0';
+            return 1;
+        }
+        if (chunk_size > body_len - pos || pos + chunk_size + 1 >= body_len ||
+            body[pos + chunk_size] != '\r' || body[pos + chunk_size + 1] != '\n') {
+            return 0;
+        }
+        if (used < out_capacity - 1) {
+            size_t copy_len = (size_t)chunk_size;
+            if (copy_len > out_capacity - 1 - used) {
+                copy_len = out_capacity - 1 - used;
+            }
+            memcpy(out + used, body + pos, copy_len);
+            used += copy_len;
+        }
+        pos += (size_t)chunk_size + 2;
+    }
+    return 0;
+}
+
 static int ExtractText(const char *response, size_t used, const char *expected_text,
                        char *out, size_t out_capacity)
 {
     const char *split = strstr(response, "\r\n\r\n");
     const char *body;
     size_t body_len;
+    size_t header_len;
 
-    if (split == NULL || (strstr(response, "HTTP/1.0 200") == NULL &&
-                          strstr(response, "HTTP/1.1 200") == NULL)) {
+    if (split == NULL || (!StartsWithCaseInsensitive(response,
+                          (size_t)(split - response), "HTTP/1.0 200") &&
+                          !StartsWithCaseInsensitive(response,
+                          (size_t)(split - response), "HTTP/1.1 200"))) {
         return 0;
     }
     body = split + 4;
@@ -225,12 +323,19 @@ static int ExtractText(const char *response, size_t used, const char *expected_t
         return 0;
     }
     body_len = used - (size_t)(body - response);
+    header_len = (size_t)(split - response);
+    if (HeaderIsChunked(response, header_len)) {
+        if (!DecodeChunked(body, body_len, out, out_capacity)) {
+            return 0;
+        }
+        return expected_text == NULL || expected_text[0] == '\0' || strstr(out, expected_text) != NULL;
+    }
     if (body_len >= out_capacity) {
         body_len = out_capacity - 1;
     }
     memcpy(out, body, body_len);
     out[body_len] = '\0';
-    return strstr(out, expected_text) != NULL;
+    return expected_text == NULL || expected_text[0] == '\0' || strstr(out, expected_text) != NULL;
 }
 
 static int HttpsFetchAtAddress(const char *host, uint16_t port, uint32_t address,
@@ -257,8 +362,7 @@ static int HttpsFetchAtAddress(const char *host, uint16_t port, uint32_t address
     int io_attempts = 0;
     uint32_t verify_flags;
 
-    if (out == NULL || out_capacity < 2 || host == NULL || path == NULL ||
-        expected_text == NULL || ca_pem == NULL) {
+    if (out == NULL || out_capacity < 2 || host == NULL || path == NULL || ca_pem == NULL) {
         if (failure_stage != NULL) {
             *failure_stage = stage;
         }
@@ -304,9 +408,19 @@ static int HttpsFetchAtAddress(const char *host, uint16_t port, uint32_t address
         stage = 5;
         goto cleanup;
     }
-    request_len = snprintf(request, sizeof(request),
-                           "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
-                           path, host);
+    if (port == 443) {
+        request_len = snprintf(request, sizeof(request),
+                               "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n"
+                               "Accept: text/html, text/plain;q=0.9, */*;q=0.1\r\n"
+                               "Accept-Encoding: identity\r\nUser-Agent: Cybermode/0.1\r\n\r\n",
+                               path, host);
+    } else {
+        request_len = snprintf(request, sizeof(request),
+                               "GET %s HTTP/1.0\r\nHost: %s:%u\r\nConnection: close\r\n"
+                               "Accept: text/html, text/plain;q=0.9, */*;q=0.1\r\n"
+                               "Accept-Encoding: identity\r\nUser-Agent: Cybermode/0.1\r\n\r\n",
+                               path, host, (unsigned)port);
+    }
     if (request_len < 0 || (size_t)request_len >= sizeof(request)) {
         ret = -1;
         stage = 6;
@@ -366,13 +480,14 @@ static int HttpsFetchAtAddress(const char *host, uint16_t port, uint32_t address
     }
 
     stage = 11;
-    for (attempt = 0; attempt < 16 && response_used < sizeof(response) - 1; attempt++) {
+    for (attempt = 0; attempt < 64 && response_used < sizeof(response) - 1; attempt++) {
         ret = mbedtls_ssl_read(&ssl, response + response_used,
                                sizeof(response) - 1 - response_used);
         if (ret > 0) {
             response_used += (size_t)ret;
             response[response_used] = '\0';
-            if (ExtractText((const char *)response, response_used, expected_text,
+            if (expected_text != NULL && expected_text[0] != '\0' &&
+                ExtractText((const char *)response, response_used, expected_text,
                             out, out_capacity)) {
                 ret = 0;
                 stage = 0;
@@ -387,6 +502,12 @@ static int HttpsFetchAtAddress(const char *host, uint16_t port, uint32_t address
             continue;
         }
         goto cleanup;
+    }
+    if (stage != 0 && (expected_text == NULL || expected_text[0] == '\0') &&
+        response_used > 0 && ExtractText((const char *)response, response_used, NULL,
+                                         out, out_capacity)) {
+        ret = 0;
+        stage = 0;
     }
     if (stage != 0) {
         ret = -1;
@@ -488,4 +609,19 @@ int CybermodeHttpsFetchPublicText(char *out, size_t out_capacity, int *route)
         }
     }
     return -1;
+}
+
+int CybermodeHttpsFetchPage(const char *host, uint16_t port, const char *path,
+                            char *out, size_t out_capacity)
+{
+    uint32_t address = 0;
+    int stage = 0;
+
+    if (host == NULL || path == NULL || out == NULL || out_capacity < 2 ||
+        port == 0 || ResolveIpv4ViaQemuDns(host, &address) != 0) {
+        return -1;
+    }
+    return HttpsFetchAtAddress(host, port, address, path,
+                               CYBERMODE_PUBLIC_CA_PEM, sizeof(CYBERMODE_PUBLIC_CA_PEM),
+                               NULL, out, out_capacity, &stage);
 }

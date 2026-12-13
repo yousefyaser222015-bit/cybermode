@@ -7,7 +7,7 @@ QEMU must be started with `-qmp unix:/tmp/qmp.sock,server,nowait`.
   qmp_input.py tap X_FRAC Y_FRAC      move and left-click
   qmp_input.py click                  left button press and release
   qmp_input.py key QCODE              one key press and release, e.g. 2 or esc
-  qmp_input.py type TEXT              type ASCII letters, digits, dot, or hyphen
+  qmp_input.py type TEXT              type ASCII letters, digits, dot, hyphen, colon, or slash
 """
 import json
 import socket
@@ -39,7 +39,14 @@ def read_reply(s):
 
 def send(s, obj):
     s.sendall(json.dumps(obj).encode() + b"\n")
-    return read_reply(s)
+    reply = read_reply(s)
+    try:
+        result = json.loads(reply)
+    except (TypeError, ValueError):
+        raise RuntimeError("invalid QMP reply: %r" % reply)
+    if "error" in result:
+        raise RuntimeError("QMP command failed: %s" % result["error"])
+    return reply
 
 
 def move(s, fx, fy):
@@ -55,12 +62,25 @@ def button(s, down):
              "arguments": {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]}})
 
 
+def key_state(s, qcode, down):
+    send(s, {"execute": "input-send-event",
+             "arguments": {"events": [
+                 {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]}})
+
+
 def key(s, qcode):
-    for down in (True, False):
-        send(s, {"execute": "input-send-event",
-                 "arguments": {"events": [
-                     {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]}})
-        time.sleep(0.1)
+    key_state(s, qcode, True)
+    time.sleep(0.1)
+    key_state(s, qcode, False)
+    time.sleep(0.1)
+
+
+def shifted_key(s, qcode):
+    key_state(s, "shift", True)
+    key_state(s, qcode, True)
+    key_state(s, qcode, False)
+    key_state(s, "shift", False)
+    time.sleep(0.1)
 
 
 def tap(s, fx, fy):
@@ -73,8 +93,11 @@ def tap(s, fx, fy):
 
 def type_text(s, text):
     for ch in text:
-        if ch.isalpha() or ch.isdigit() or ch in "-.":
-            key(s, ch.lower())
+        if ch.isalpha() or ch.isdigit() or ch in "-./":
+            qcode = {"-": "minus", ".": "dot", "/": "slash"}.get(ch, ch.lower())
+            key(s, qcode)
+        elif ch == ":":
+            shifted_key(s, "semicolon")
         elif ch == "\n":
             key(s, "enter")
         else:

@@ -183,9 +183,31 @@ grep -Fq 'cybermode: public HTTPS text # valid.x1.test-certs.letsencrypt.org' "$
   exit 1
 }
 
-# Open the verified HTTPS text view, then check the clock and system screens.
+# Type a complete public HTTPS address in the browser and fetch it from the guest.
 act key esc
 act tap 0.500 0.620
+sleep 1
+act tap 0.460 0.360
+act type 'https://valid.x1.test-certs.letsencrypt.org/'
+act key enter
+for i in $(seq 1 120); do
+  if grep -Fq 'cybermode: browser page loaded (verified HTTPS)' "$LOG" || \
+     grep -Fq 'cybermode: browser page failed (DNS/TLS/HTTP)' "$LOG"; then
+    break
+  fi
+  if (( i % 30 == 0 )); then echo "waiting for browser HTTPS page: ${i}s"; fi
+  sleep 1
+done
+grep -Fq 'cybermode: browser page loaded (verified HTTPS)' "$LOG" || {
+  echo "Cybermode browser failed to load the public HTTPS page"
+  tail -160 "$LOG"
+  exit 1
+}
+grep -Fq 'cybermode: browser GET https://valid.x1.test-certs.letsencrypt.org/' "$LOG" || {
+  echo "Cybermode browser did not request the typed URL"
+  tail -160 "$LOG"
+  exit 1
+}
 sleep 1
 shot 07-web.png
 act key esc
