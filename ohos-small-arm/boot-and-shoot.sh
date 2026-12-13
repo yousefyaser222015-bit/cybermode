@@ -99,7 +99,7 @@ shot 05-files.png
 # Open the saved note in the file preview, then return to the file list.
 # The app reports the rows it listed, so the tap does not depend on what else the
 # storage partition happens to contain.
-ROW=$(awk '/cybermode: files row/ && $NF == "notes.txt" {print $4}' "$LOG" | tail -1)
+ROW=$(tr -d '\r' < "$LOG" | awk '/cybermode: files row/ && tolower($NF) == "notes.txt" {print $4}' | tail -1)
 if [[ -z "$ROW" ]]; then
   echo "notes.txt is not in the Files list"
   grep 'cybermode: files row' "$LOG" || true
