@@ -22,9 +22,18 @@ jobs:
         run: |
           set -euo pipefail
           bash -n ohos-small-arm/boot-and-shoot.sh
-          python3 -m py_compile ohos-small-arm/verify-shots.py ohos-small-arm/qmp_input.py ohos-small-arm/apply_cybermode.py
+          python3 -m py_compile ohos-small-arm/verify-shots.py ohos-small-arm/verify-steady.py \
+            ohos-small-arm/qmp_input.py ohos-small-arm/apply_cybermode.py
       - name: Check Cybermode framebuffer app syntax
         run: |
           set -euo pipefail
           gcc -std=gnu99 -Wall -Wextra -Werror -Wno-unused-parameter \
             -pthread -Iohos-small-arm -fsyntax-only ohos-small-arm/cybermode_fb.c
+      - name: Check the host preview harness builds and renders
+        run: |
+          set -euo pipefail
+          gcc -std=gnu99 -O1 -pthread -o /tmp/preview ohos-small-arm/preview-frames.c
+          mkdir -p /tmp/cm-frames
+          /tmp/preview frames /tmp/cm-frames
+          test -s /tmp/cm-frames/01-desktop.ppm
+          test -s /tmp/cm-frames/08-system.ppm

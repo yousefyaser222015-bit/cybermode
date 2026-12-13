@@ -75,13 +75,13 @@ act() { python3 "$HERE/qmp_input.py" "$@"; }
 shot 01-desktop.png
 
 # Open Calculator, enter 7 + 2, and verify the result in the captured screen.
-act tap 0.62 0.42
+act tap 0.30677 0.39688
 sleep 2
 shot 02-calculator.png
-act tap 0.366 0.494
-act tap 0.622 0.781
-act tap 0.451 0.685
-act tap 0.536 0.781
+act tap 0.15052 0.36771
+act tap 0.85052 0.74271
+act tap 0.38385 0.61771
+act tap 0.61719 0.74271
 sleep 1
 shot 03-calculator-result.png
 
@@ -92,15 +92,15 @@ act type HELLO
 sleep 3
 shot 04-notes.png
 act key esc
-act tap 0.790 0.340
+act tap 0.50052 0.39688
 sleep 1
 shot 05-files.png
 
 # Open the saved note in the file preview, then return to the file list.
-act tap 0.150 0.573
+act tap 0.49635 0.33021
 sleep 1
 shot 06-files-preview.png
-act tap 0.846 0.356
+act tap 0.90260 0.17813
 sleep 1
 act key esc
 act key 4
@@ -124,5 +124,6 @@ for marker in \
   grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done
 python3 "$HERE/verify-shots.py" "$OUT"
+python3 "$HERE/verify-steady.py" "$LOG" "$OUT"
 echo "QEMU core-app interaction tests passed; serial log: $LOG"
 ls -lh "$OUT"
