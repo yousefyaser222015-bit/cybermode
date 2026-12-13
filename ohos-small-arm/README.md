@@ -30,7 +30,7 @@ The QEMU arguments used by CI:
 
 ```bash
 qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 \
-  -smp cpus=1 -m 1G -snapshot -bios OHOS_Image.bin \
+  -smp cpus=1 -m 1G -bios OHOS_Image.bin \
   -global virtio-mmio.force-legacy=false \
   -device virtio-gpu-device,xres=960,yres=480 \
   -device virtio-tablet-device -device virtio-keyboard-device \
