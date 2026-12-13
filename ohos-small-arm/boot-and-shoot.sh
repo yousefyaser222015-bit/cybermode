@@ -84,7 +84,7 @@ shot 05-files.png
 
 # Open the offline web panel, then check the clock and system screens.
 act key esc
-act tap 0.790 0.620
+act tap 0.500 0.620
 sleep 1
 shot 06-web.png
 act key esc
