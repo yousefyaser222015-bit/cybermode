@@ -9,21 +9,23 @@ Cybermode is a very small OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vir
 - **Files** — lists files and folders in `/storage/data`; regular files have a read-only text preview (up to 2 KB).
 - **Clock** — shows Africa/Cairo local time and UTC, including the configured Egyptian daylight-saving rule.
 - **System** — shows the OpenHarmony version, ARM board, framebuffer, and build details.
-- **Web** — fetches and displays a fixed plain-text HTTPS test page in QEMU after validating its test CA, hostname, and certificate dates.
+- **Web** — fetches one fixed public HTTPS test page and displays the start of its raw text after validating the certificate chain, hostname, and dates.
 
 The desktop is intentionally single-process and full-screen. It has an app launcher, pointer input, a taskbar-style footer, and Back/Esc navigation, but it does not have overlapping windows or a general-purpose browser engine.
 
 ## Browser and connectivity status
 
-The product includes OpenHarmony's `drivers_peripheral_wlan` component and a QEMU `virtio-net-device` attached to user-mode networking. At boot, Cybermode checks TCP to a deterministic local endpoint at QEMU's host gateway (`10.0.2.2:18080`), then fetches a fixed HTTPS text response from `10.0.2.2:18443`. The HTTPS request uses SNI and hostname verification for `cybermode.test`, trusts only a CI test CA bundled with the app, and checks certificate validity dates against QEMU's RTC. This proves the guest's TLS path to that local test server; it does not establish public Internet or DNS access.
+The product includes OpenHarmony's `drivers_peripheral_wlan` component and a QEMU `virtio-net-device` attached to user-mode networking. At boot, Cybermode checks TCP to a deterministic local endpoint at QEMU's host gateway (`10.0.2.2:18080`) and tests a local HTTPS fixture at `10.0.2.2:18443` with a CI-only CA. Separately, it requests `https://valid.x1.test-certs.letsencrypt.org/` over public HTTPS. It first queries QEMU user networking's DNS service (`10.0.2.3`); if that fails, the CI runner's resolved IPv4 addresses are embedded as a fallback. In either route, TLS uses SNI and verifies the ISRG Root X1 chain, hostname, and certificate dates against QEMU's RTC.
 
-The **Web** tile is a limited plain-text HTTPS viewer, not a general browser: it fetches one fixed test URL, has no URL entry, DNS lookup, HTML renderer, or production CA store, and cannot browse arbitrary public sites. The test certificate and server key in `test-fixtures/` are for CI only.
+GitHub Actions run [49138225784](https://github.com/yousefyaser222015-bit/cybermode/actions/runs/49138225784) verified the public page from inside QEMU using guest DNS (`10.0.2.3`); the guest received the expected page text after CA, hostname, and date checks. This proves access to that fixed public HTTPS test endpoint in that run, not general Internet browsing.
+
+The **Web** tile remains a limited text probe/viewer, not a full browser: it fetches one fixed URL, does not accept arbitrary addresses, has no HTML engine, page layout or scrolling, and has no general-purpose production CA store. It displays only the start of the raw response text. The public test trusts only ISRG Root X1, while the separate local fixture CA and server key in `test-fixtures/` are for CI only.
 
 ## Build and verification
 
 GitHub Actions workflow: [`.github/workflows/ohos-small-arm.yml`](../.github/workflows/ohos-small-arm.yml). It builds the `qemu_small_system_demo` product from `OpenHarmony-5.0.3-Release`, restores the existing `ccache` and prebuilts cache, builds the ARM kernel/app and disk image, then boots it with QEMU.
 
-The QEMU test drives mouse clicks and keys through QMP and checks that the desktop and app screens render, Calculator produces `9` for `7 + 2`, `HELLO` is saved and opened in the Files preview, the guest TCP probe succeeds, and the HTTPS response is fetched with CA, hostname, and date verification. It captures nine 960×480 screenshots and fails if an expected interaction or network marker is missing, or if the screenshots are missing/blank. `SHA256SUMS` is refreshed after QEMU because the guest writes to the MMC image during testing.
+The QEMU test drives mouse clicks and keys through QMP and checks that the desktop and app screens render, Calculator produces `9` for `7 + 2`, `HELLO` is saved and opened in the Files preview, the guest TCP probe succeeds, and both local and public HTTPS checks pass. The public check requires the expected page text and logs whether guest DNS or the runner-resolved IP fallback was used. It captures nine 960×480 screenshots and rejects incomplete VNC frame updates; `SHA256SUMS` is refreshed after QEMU because the guest writes to the MMC image during testing.
 
 To run the test in the workflow artifact environment, the command is:
 

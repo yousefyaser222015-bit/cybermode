@@ -9,14 +9,16 @@ This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, b
 - Files view for `/storage/data`.
 - Africa/Cairo Clock with UTC comparison.
 - System information page.
-- Fixed HTTPS plain-text test viewer with CA, hostname, and certificate-date checks.
+- A fixed public HTTPS text probe/viewer with certificate-chain, hostname, and date validation.
 
-## Browser limitation
+## Public HTTPS test and browser limitation
 
-The Web app fetches one fixed HTTPS test response from the QEMU host gateway and displays plain text. It trusts only the CI test CA bundled with the app and is not a general browser: there is no URL entry, DNS lookup, HTML renderer, or public CA store, and public Internet access has not been tested.
+The Web tile fetches the fixed URL `https://valid.x1.test-certs.letsencrypt.org/` and displays the start of its raw response text. It first resolves the hostname through QEMU user networking DNS at `10.0.2.3`; the CI runner's resolved IPv4 addresses are the fallback. TLS uses SNI, verifies the ISRG Root X1 chain and hostname, and checks certificate dates using the QEMU RTC.
+
+[GitHub Actions run 49138225784](https://github.com/yousefyaser222015-bit/cybermode/actions/runs/49138225784) successfully fetched the expected public page text from inside QEMU via guest DNS (`10.0.2.3`). The local HTTPS fixture also passed. This validates one public HTTPS test endpoint; Web is **not a full browser**—it has no address entry, arbitrary navigation, HTML engine, page layout, scrolling, or general-purpose CA store.
 
 ## Verification
 
-The GitHub Actions workflow boots the image in QEMU ARM and exercises the pointer, app launcher, Calculator (`7 + 2 = 9`), Notes persistence (`HELLO`), Files, Clock, System, the guest TCP probe, and verified HTTPS text fetch. It captures nine 960×480 screenshots and refreshes image checksums after the guest writes its test data.
+The GitHub Actions run built OpenHarmony ARM, booted it in QEMU, and passed the desktop and app checks: Calculator (`7 + 2 = 9`), Notes persistence (`HELLO`), Files, Clock, System, the guest TCP probe, and both local and public HTTPS tests. It captured nine full-size 960×480 screenshots, including the Notes and Web screens, and refreshed image checksums after the guest wrote its test data. Release publishing was disabled for this run.
 
 This remains a single-process, full-screen desktop without overlapping windows or a compositor. It is designed for QEMU ARM emulation; physical ARM hardware and phone performance have not been benchmarked.
