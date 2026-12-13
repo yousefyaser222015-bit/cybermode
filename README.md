@@ -129,3 +129,14 @@ This repository is a fork of [`dlnraja/harmonyos-x64`](https://github.com/dlnraj
 - Hardware support beyond QEMU/TCG is untested.
 - The remaining weight is OpenHarmony's native library set (about 1.1 GB of `.so` files). Cutting
   that needs a minimal product rebuild from source, not a hosted runner.
+
+## Also in this repo: OpenHarmony small system on QEMU ARM
+
+A separate, much smaller build lives on the `ohos-small-arm` branch: LiteOS-A from
+`OpenHarmony-5.0.3-Release` booting on QEMU ARM with a Cybermode desktop drawn straight
+into `/dev/fb0`, no window manager and no service manager.
+
+- Release with the two files and the exact `qemu-system-arm` line:
+  <https://github.com/yousefyaser222015-bit/cybermode/releases/tag/ohos-small-arm-v1>
+- Source and docs for that build:
+  <https://github.com/yousefyaser222015-bit/cybermode/tree/ohos-small-arm/ohos-small-arm>
