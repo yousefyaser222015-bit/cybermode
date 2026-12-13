@@ -212,25 +212,7 @@ jobs:
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           name: OpenHarmony small system on QEMU ARM (${{ inputs.release_tag || github.ref_name }})
-          body: |
-            OpenHarmony small system (`qemu_small_system_demo`, board `arm_virt`,
-            LiteOS-A) built from `${{ env.OH_BRANCH }}`, with the Cybermode lite-graphic
-            UI installed as the product's sample app.
-
-            Run it on a PC or in Termux:
-
-                qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 \
-                  -smp cpus=1 -m 1G -bios OHOS_Image.bin \
-                  -global virtio-mmio.force-legacy=false \
-                  -device virtio-gpu-device,xres=960,yres=480 \
-                  -device virtio-tablet-device \
-                  -drive if=none,file=smallmmc.img,format=raw,id=mmc \
-                  -device virtio-blk-device,drive=mmc \
-                  -device virtio-rng-device
-
-            The display comes up on the virtio-gpu scanout; watch it with a VNC
-            client on port 5900 (`-vnc :0`) or a graphical QEMU build. The serial
-            console is where `/bin/simple_ui_demo` is started.
+          body_path: ohos-small-arm/RELEASE_NOTES.md
           files: |
             /mnt/oh/out/OHOS_Image.bin
             /mnt/oh/out/smallmmc.img.xz
