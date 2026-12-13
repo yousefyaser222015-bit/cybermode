@@ -345,6 +345,7 @@ static volatile int g_keys = 0;
 static volatile int g_lastKey = 0;
 static volatile int g_events = 0;
 static volatile int g_inputFd = -1;
+static volatile int g_btnDown = 0;
 static char g_inputName[64] = "none";
 /* ---------- state ---------- */
 
@@ -390,6 +391,9 @@ static int g_hover = -1; /* hovered launcher tile, -1 for none */
 
 static int g_hitKind = HIT_NONE;
 static int g_hitIndex = -1;
+
+/* last thing the desktop did, shown in the dock */
+static char g_status[40] = "READY";
 
 struct Glyph {
     char c;
@@ -842,6 +846,7 @@ static void SaveNotes(void)
         (void)fwrite(g_notes, 1, g_notesLen, f);
     }
     fclose(f);
+    snprintf(g_status, sizeof(g_status), "NOTES SAVED %u BYTES", (unsigned)g_notesLen);
     printf("cybermode: notes saved %lu bytes\n", (unsigned long)g_notesLen);
 }
 
@@ -948,7 +953,7 @@ static void CalcEquals(void)
     printf("cybermode: calculator result %s\n", g_calcDisplay);
 }
 
-static void CalcInput(char c)
+static void CalcInputInner(char c)
 {
     if (c >= '0' && c <= '9') {
         CalcDigit(c);
@@ -959,6 +964,12 @@ static void CalcInput(char c)
     } else if (c == '+' || c == '-' || c == '*' || c == '/') {
         CalcOperator(c);
     }
+}
+
+static void CalcInput(char c)
+{
+    CalcInputInner(c);
+    snprintf(g_status, sizeof(g_status), "CALC %s", g_calcDisplay);
 }
 
 static char KeyCharacter(int code)
@@ -1053,6 +1064,7 @@ static void SortFiles(void)
 static void LoadFiles(void)
 {
     DIR *dir = opendir(STORAGE_DIR);
+    int i;
     struct dirent *entry;
     char path[80];
     struct stat st;
@@ -1072,6 +1084,12 @@ static void LoadFiles(void)
     }
     closedir(dir);
     SortFiles();
+    /* Report the rows the screen will show: the QEMU test taps a row by index,
+     * so the order has to be visible in the serial log, not guessed. */
+    for (i = 0; i < g_fileCount; i++) {
+        printf("cybermode: files row %d %s %s\n", i, g_fileTypes[i] == 'D' ? "dir" : "file",
+               g_fileNames[i]);
+    }
 }
 
 static void OpenFilePreview(int index)
@@ -1104,6 +1122,7 @@ static void OpenFilePreview(int index)
         }
     }
     g_filePreviewOpen = 1;
+    snprintf(g_status, sizeof(g_status), "PREVIEW %.24s", g_filePreviewName);
     if (g_filePreviewError) {
         printf("cybermode: files preview %s error\n", g_filePreviewName);
     } else {
@@ -1290,9 +1309,10 @@ static void DrawDock(void)
         struct Rect r = DockRect(i);
         int active = (g_screen == i + 1);
         int hot = (g_hitKind == HIT_DOCK && g_hitIndex == i);
+        int pressed = hot && g_btnDown;
         int bx = DOCK_ICON_X0 + i * DOCK_ICON_STEP;
-        if (hot || active) {
-            FillRoundRect(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE);
+        if (hot || active || pressed) {
+            FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
         }
         DrawAppIcon(i, bx, DOCK_Y + 19, DOCK_ICON_S, active ? C_ACCENT : C_TEXT, hot ? C_TILE_HI : C_BG);
         if (active) {
@@ -1302,7 +1322,8 @@ static void DrawDock(void)
     FillRect(312, DOCK_Y + 18, 1, 28, C_EDGE);
     snprintf(line, sizeof(line), "%.28s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
     DrawText(g_screen == SCREEN_HOME ? "PICK AN APP" : "ESC OR BACK RETURNS HOME", 328,
-             DOCK_Y + 25, 2, 3, C_MUTED);
+             DOCK_Y + 12, 2, 3, C_MUTED);
+    DrawText(g_status, 328, DOCK_Y + 32, 2, 3, C_ACCENT_D);
     DrawTextRight("V4 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
     DrawTextRight(line, WIDTH - MARGIN, DOCK_Y + 33, 2, 3, C_DIM);
 }
@@ -1328,9 +1349,14 @@ static void DrawHome(void)
     for (i = 0; i < APP_COUNT; i++) {
         struct Rect r = TileRect(i);
         int hot = (g_hitKind == HIT_TILE && g_hitIndex == i);
-        Panel(r.x, r.y, r.w, r.h, 12, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
+        int pressed = hot && g_btnDown;
+        Panel(r.x, r.y, r.w, r.h, 12, pressed ? C_TILE_HI : (hot ? C_TILE_HI : C_TILE),
+              hot ? C_ACCENT : C_EDGE);
+        if (pressed) {
+            FillRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 11, C_PANEL_HI);
+        }
         DrawAppIcon(i, r.x + (TILE_W - ICON_S) / 2, r.y + 26, ICON_S, hot ? C_ACCENT : C_TEXT,
-                    hot ? C_TILE_HI : C_TILE);
+                    (hot || pressed) ? C_PANEL_HI : C_TILE);
         DrawTextCentered(kAppNames[i], r.x + r.w / 2, r.y + 116, 3, 4, hot ? C_ACCENT : C_TEXT);
         DrawTextCentered(kAppTags[i], r.x + r.w / 2, r.y + 148, 2, 3, C_MUTED);
         if (hot) {
@@ -1428,11 +1454,15 @@ static void DrawCalculatorScreen(void)
             struct Rect r = CalcKeyRect(row, col);
             int id = row * 4 + col;
             int hot = (g_hitKind == HIT_CALC && g_hitIndex == id);
+            int pressed = hot && g_btnDown;
             int op = (col == 3 || row == 3);
             uint32_t fill = C_PANEL;
             uint32_t ink = op ? C_ACCENT : C_TEXT;
             if (keys[row][col][0] == '=') {
                 fill = hot ? C_ACCENT : C_ACCENT_D;
+                ink = C_BG;
+            } else if (pressed) {
+                fill = C_ACCENT_D;
                 ink = C_BG;
             } else if (hot) {
                 fill = C_PANEL_HI;
@@ -1901,6 +1931,7 @@ static void OpenApp(int app)
     }
     g_selected = app;
     g_screen = app + 1;
+    snprintf(g_status, sizeof(g_status), "OPENED %s", kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: open %s\n", kAppNames[app]);
 }
@@ -1908,6 +1939,7 @@ static void OpenApp(int app)
 static void GoHome(void)
 {
     g_screen = SCREEN_HOME;
+    snprintf(g_status, sizeof(g_status), "BACK TO DESKTOP");
     g_fullDirty = 1;
     printf("cybermode: back to desktop\n");
 }
@@ -2051,9 +2083,12 @@ static void HandleEvent(uint16_t type, uint16_t code, int32_t value)
         if (code == 42 || code == 54) {
             g_shift = (value != 0);
         } else if ((code == BTN_LEFT || code == BTN_TOUCH) && value == 1) {
+            g_btnDown = 1;
             g_clickX = g_ptrX;
             g_clickY = g_ptrY;
             g_clicks++;
+        } else if ((code == BTN_LEFT || code == BTN_TOUCH) && value == 0) {
+            g_btnDown = 0;
         } else if (code < 0x100 && value == 1) {
             g_lastKey = code;
             g_keys++;
@@ -2115,6 +2150,7 @@ int main(void)
     int lastClicks = 0;
     int lastKeys = 0;
     int lastHover = -2;
+    int lastBtnDown = 0;
     int prevPtrX;
     int prevPtrY;
     int prevMinute = -1;
@@ -2153,6 +2189,10 @@ int main(void)
         if (g_clicks != lastClicks) {
             lastClicks = g_clicks;
             HandleClick(g_clickX, g_clickY);
+        }
+        if (g_btnDown != lastBtnDown) {
+            lastBtnDown = g_btnDown;
+            g_fullDirty = 1;
         }
         if (g_keys != lastKeys) {
             lastKeys = g_keys;

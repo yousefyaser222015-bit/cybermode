@@ -97,7 +97,17 @@ sleep 1
 shot 05-files.png
 
 # Open the saved note in the file preview, then return to the file list.
-act tap 0.49635 0.33021
+# The app reports the rows it listed, so the tap does not depend on what else the
+# storage partition happens to contain.
+ROW=$(awk '/cybermode: files row/ && $NF == "notes.txt" {print $4}' "$LOG" | tail -1)
+if [[ -z "$ROW" ]]; then
+  echo "notes.txt is not in the Files list"
+  grep 'cybermode: files row' "$LOG" || true
+  exit 1
+fi
+ROWY=$(python3 -c "print(round((108 + int('$ROW') * 34 + 16 + 0.5) / 480, 5))")
+echo "notes.txt is row $ROW, tapping 0.49635 $ROWY"
+act tap 0.49635 "$ROWY"
 sleep 1
 shot 06-files-preview.png
 act tap 0.90260 0.17813
