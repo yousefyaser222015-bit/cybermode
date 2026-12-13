@@ -135,8 +135,8 @@ shot 06-files-preview.png
 act tap 0.846 0.356
 sleep 1
 
-# Wait for the guest to verify the HTTPS test certificate and fetch its text body.
-for i in $(seq 1 30); do
+# Wait for the TCP probe to bring up QEMU networking, then for verified HTTPS text.
+for i in $(seq 1 75); do
   if grep -Fq 'cybermode: https fetch passed (CA+hostname+date)' "$LOG" || \
      grep -Fq 'cybermode: https fetch failed after retries' "$LOG"; then
     break

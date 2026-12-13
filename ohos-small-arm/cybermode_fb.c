@@ -1022,8 +1022,19 @@ static void *HttpsFetchThread(void *arg)
 {
     char fetched[sizeof(g_webText)];
     int attempt;
+    int wait;
 
     (void)arg;
+    for (wait = 0; wait < 65 && g_netProbeStatus == 0; wait++) {
+        sleep(1);
+    }
+    if (g_netProbeStatus <= 0) {
+        pthread_mutex_lock(&g_webMutex);
+        g_webStatus = -1;
+        pthread_mutex_unlock(&g_webMutex);
+        printf("cybermode: https fetch failed after retries\n");
+        return NULL;
+    }
     for (attempt = 0; attempt < 3; attempt++) {
         if (CybermodeHttpsFetchText(fetched, sizeof(fetched)) == 0) {
             pthread_mutex_lock(&g_webMutex);
