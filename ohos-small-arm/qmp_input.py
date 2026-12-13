@@ -4,8 +4,10 @@
 QEMU must be started with `-qmp unix:/tmp/qmp.sock,server,nowait`.
 
   qmp_input.py move X_FRAC Y_FRAC     absolute pointer, 0.0-1.0
+  qmp_input.py tap X_FRAC Y_FRAC      move and left-click
   qmp_input.py click                  left button press and release
   qmp_input.py key QCODE              one key press and release, e.g. 2 or esc
+  qmp_input.py type TEXT              type ASCII letters, digits, dot, or hyphen
 """
 import json
 import socket
@@ -61,17 +63,39 @@ def key(s, qcode):
         time.sleep(0.1)
 
 
+def tap(s, fx, fy):
+    move(s, fx, fy)
+    time.sleep(0.1)
+    button(s, True)
+    time.sleep(0.1)
+    button(s, False)
+
+
+def type_text(s, text):
+    for ch in text:
+        if ch.isalpha() or ch.isdigit() or ch in "-.":
+            key(s, ch.lower())
+        elif ch == "\n":
+            key(s, "enter")
+        else:
+            raise ValueError("unsupported test character: %r" % ch)
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     s = connect()
     if cmd == "move":
         move(s, float(sys.argv[2]), float(sys.argv[3]))
+    elif cmd == "tap":
+        tap(s, float(sys.argv[2]), float(sys.argv[3]))
     elif cmd == "click":
         button(s, True)
         time.sleep(0.2)
         button(s, False)
     elif cmd == "key":
         key(s, sys.argv[2])
+    elif cmd == "type":
+        type_text(s, sys.argv[2])
     else:
         print(__doc__)
         s.close()

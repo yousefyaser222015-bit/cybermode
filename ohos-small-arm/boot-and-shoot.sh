@@ -1,8 +1,6 @@
 #!/bin/bash
-# Boot the built OpenHarmony small system on QEMU ARM, drive the pointer, clicks and
-# keys through QMP, and capture the virtio-gpu scanout after each step so every claim
-# has a frame behind it.
-set -uo pipefail
+# Boot OpenHarmony ARM in QEMU, exercise the Cybermode apps, and keep proof frames.
+set -euo pipefail
 ROOT=${1:?openharmony root}
 OUT=${2:-/tmp/shots}
 PRODUCT=${3:-qemu_small_system_demo}
@@ -10,56 +8,106 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 KERNEL="$ROOT/out/arm_virt/$PRODUCT/OHOS_Image.bin"
 IMG="$ROOT/out/smallmmc.img"
-ls -l "$KERNEL" "$IMG" || exit 1
+LOG="$OUT/serial.log"
+ls -l "$KERNEL" "$IMG"
 
-rm -f /tmp/ser /tmp/qmp.sock
+rm -f /tmp/ser /tmp/qmp.sock "$LOG"
 mkfifo /tmp/ser
 qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 -smp cpus=1 -m 1G \
   -bios "$KERNEL" -global virtio-mmio.force-legacy=false \
   -device virtio-gpu-device,xres=960,yres=480 -device virtio-tablet-device \
   -device virtio-keyboard-device \
-  -display none -vnc :20 -nic none \
+  -display none -vnc 127.0.0.1:20 -nic none \
   -drive if=none,file="$IMG",format=raw,id=mmc -device virtio-blk-device,drive=mmc \
   -device virtio-rng-device \
   -qmp unix:/tmp/qmp.sock,server,nowait \
-  -serial mon:stdio < /tmp/ser > "$OUT/serial.log" 2>&1 &
+  -serial mon:stdio < /tmp/ser > "$LOG" 2>&1 &
 QPID=$!
 exec 3> /tmp/ser
+cleanup() {
+  exec 3>&- 2>/dev/null || true
+  if kill -0 "$QPID" 2>/dev/null; then
+    kill -TERM "$QPID" 2>/dev/null || true
+    wait "$QPID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
 
-shot() { python3 "$HERE/vnccap.py" 127.0.0.1 5920 "$OUT/$1" || true; }
+ready=0
+for i in $(seq 1 180); do
+  if grep -q 'cybermode: frame' "$LOG" 2>/dev/null; then
+    ready=1
+    break
+  fi
+  if ! kill -0 "$QPID" 2>/dev/null; then
+    break
+  fi
+  if (( i % 30 == 0 )); then echo "waiting for Cybermode framebuffer boot: ${i}s"; fi
+  sleep 1
+done
+if [[ "$ready" != 1 ]]; then
+  echo "Cybermode did not reach its first rendered frame"
+  tail -100 "$LOG" || true
+  exit 1
+fi
+grep -q 'cybermode: /dev/fb0 mapped' "$LOG"
+shot() {
+  local name=$1
+  python3 "$HERE/vnccap.py" 127.0.0.1 5920 "$OUT/$name"
+  test -s "$OUT/$name"
+}
+act() { python3 "$HERE/qmp_input.py" "$@"; }
 
-sleep 60
 shot 01-desktop.png
 
-python3 "$HERE/qmp_input.py" move 0.62 0.42 || true
-sleep 3
-shot 02-pointer-moved.png
-
-python3 "$HERE/qmp_input.py" click || true
-sleep 4
-shot 03-tile-open.png
-
-python3 "$HERE/qmp_input.py" move 0.10 0.16 || true
+# Open Calculator, enter 7 + 2, and verify the result in the captured screen.
+act tap 0.62 0.42
 sleep 2
-python3 "$HERE/qmp_input.py" click || true
-sleep 4
-shot 04-back-to-desktop.png
+shot 02-calculator.png
+act tap 0.366 0.494
+act tap 0.622 0.781
+act tap 0.451 0.685
+act tap 0.536 0.781
+sleep 1
+shot 03-calculator-result.png
 
-python3 "$HERE/qmp_input.py" key 3 || true
-sleep 4
-shot 05-key-open.png
+# Type a note, save it to /storage/data/notes.txt, then inspect the folder.
+act key esc
+act key 1
+act type HELLO
+sleep 1
+shot 04-notes.png
+act key esc
+act tap 0.790 0.340
+sleep 1
+shot 05-files.png
 
-python3 "$HERE/qmp_input.py" key esc || true
-sleep 3
-shot 06-key-back.png
+# Open the offline web panel, then check the clock and system screens.
+act key esc
+act tap 0.790 0.620
+sleep 1
+shot 06-web.png
+act key esc
+act key 4
+sleep 1
+shot 07-clock.png
+act key esc
+act key 6
+sleep 1
+shot 08-system.png
 
-# CLOCK screen: local Cairo time next to UTC in the same frame
-python3 "$HERE/qmp_input.py" key 4 || true
-sleep 4
-shot 07-clock-screen.png
-
-kill $QPID 2>/dev/null
-exec 3>&-
-echo "--- serial tail ---"
-tail -60 "$OUT/serial.log" || true
-ls -l "$OUT"
+for marker in \
+  'cybermode: open CALC' \
+  'cybermode: calculator result 9' \
+  'cybermode: key opens NOTES' \
+  'cybermode: notes saved 5 bytes' \
+  'cybermode: open FILES' \
+  'cybermode: files notes bytes 5' \
+  'cybermode: open WEB' \
+  'cybermode: key opens CLOCK' \
+  'cybermode: key opens SYSTEM'; do
+  grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
+done
+python3 "$HERE/verify-shots.py" "$OUT"
+echo "QEMU interaction tests passed; serial log: $LOG"
+ls -lh "$OUT"

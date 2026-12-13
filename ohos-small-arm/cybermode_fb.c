@@ -12,6 +12,7 @@
  * its red and blue bytes swapped.
  */
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -40,9 +41,9 @@
 #define C_MUTED 0x006C8B96u
 #define C_WARN 0x00E0A030u
 
-#define TILE_COUNT 4
-#define TASKBAR_Y 432
-#define TASKBAR_H 48
+#define TILE_COUNT 6
+#define TASKBAR_Y 416
+#define TASKBAR_H 64
 
 struct Rect {
     int x;
@@ -64,8 +65,21 @@ static volatile int g_events = 0;
 static volatile int g_inputFd = -1;
 static char g_inputName[64] = "none";
 
-static const char *kTileNames[TILE_COUNT] = {"DISPLAY", "KERNEL", "INPUT", "CLOCK"};
-static const char *kTileValues[TILE_COUNT] = {"FB0 960X480", "LITEOS-A", "VIRTIO", "CAIRO"};
+static const char *kTileNames[TILE_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "WEB", "SYSTEM"};
+static const char *kTileValues[TILE_COUNT] = {
+    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "OFFLINE HOME", "ABOUT"
+};
+
+static char g_notes[1024];
+static size_t g_notesLen = 0;
+static char g_calcDisplay[32] = "0";
+static double g_calcAccum = 0.0;
+static char g_calcPending = 0;
+static int g_calcNewEntry = 1;
+static int g_shift = 0;
+static char g_fileNames[9][56];
+static int g_fileCount = 0;
+static int g_filesAvailable = 1;
 
 /* ---------- drawing ---------- */
 
@@ -151,6 +165,11 @@ static const struct Glyph kGlyphs[] = {
     {'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}},
     {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}},
     {'#', {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A}},
+    {'+', {0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0}},
+    {'*', {0, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0}},
+    {'=', {0, 0, 0x1F, 0, 0x1F, 0, 0}},
+    {'_', {0, 0, 0, 0, 0, 0, 0x1F}},
+    {'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04}},
 };
 
 static const uint8_t *Glyph(char c)
@@ -221,13 +240,13 @@ static int g_hover = -1;
 static struct Rect TileRect(int i)
 {
     struct Rect r;
-    int tileW = 200;
-    int gap = 20;
-    int x0 = (WIDTH - (TILE_COUNT * tileW + (TILE_COUNT - 1) * gap)) / 2;
-    r.x = x0 + i * (tileW + gap);
-    r.y = 150;
+    int tileW = 260;
+    int gapX = 20;
+    int x0 = (WIDTH - (3 * tileW + 2 * gapX)) / 2;
+    r.x = x0 + (i % 3) * (tileW + gapX);
+    r.y = 108 + (i / 3) * 134;
     r.w = tileW;
-    r.h = 120;
+    r.h = 112;
     return r;
 }
 
@@ -238,7 +257,7 @@ static int InRect(const struct Rect *r, int x, int y)
 
 static struct Rect BackRect(void)
 {
-    struct Rect r = {24, 60, 110, 34};
+    struct Rect r = {24, 70, 110, 34};
     return r;
 }
 
@@ -429,6 +448,222 @@ static void ClockText(char *buf, size_t len)
     snprintf(buf, len, "T+%05lus", (unsigned long)now);
 }
 
+#ifndef NOTES_PATH
+#define NOTES_PATH "/storage/data/notes.txt"
+#endif
+
+static void LoadNotes(void)
+{
+    g_notesLen = 0;
+    g_notes[0] = '\0';
+    FILE *f = fopen(NOTES_PATH, "r");
+    if (f == NULL) {
+        return;
+    }
+    g_notesLen = fread(g_notes, 1, sizeof(g_notes) - 1, f);
+    g_notes[g_notesLen] = '\0';
+    fclose(f);
+}
+
+static void SaveNotes(void)
+{
+    FILE *f = fopen(NOTES_PATH, "w");
+    if (f == NULL) {
+        printf("cybermode: cannot save %s: %d\n", NOTES_PATH, errno);
+        return;
+    }
+    if (g_notesLen != 0) {
+        (void)fwrite(g_notes, 1, g_notesLen, f);
+    }
+    fclose(f);
+    printf("cybermode: notes saved %lu bytes\n", (unsigned long)g_notesLen);
+}
+
+static void NoteAdd(char c)
+{
+    if (g_notesLen + 1 >= sizeof(g_notes)) {
+        return;
+    }
+    g_notes[g_notesLen++] = c;
+    g_notes[g_notesLen] = '\0';
+    SaveNotes();
+}
+
+static void NoteBackspace(void)
+{
+    if (g_notesLen == 0) {
+        return;
+    }
+    g_notes[--g_notesLen] = '\0';
+    SaveNotes();
+}
+
+static void CalcSet(double value)
+{
+    snprintf(g_calcDisplay, sizeof(g_calcDisplay), "%.8g", value);
+}
+
+static double CalcApply(double left, double right, char op)
+{
+    switch (op) {
+        case '+': return left + right;
+        case '-': return left - right;
+        case '*': return left * right;
+        case '/': return right == 0.0 ? 0.0 : left / right;
+        default: return right;
+    }
+}
+
+static void CalcClear(void)
+{
+    snprintf(g_calcDisplay, sizeof(g_calcDisplay), "0");
+    g_calcAccum = 0.0;
+    g_calcPending = 0;
+    g_calcNewEntry = 1;
+}
+
+static void CalcDigit(char digit)
+{
+    size_t n = strlen(g_calcDisplay);
+    if (g_calcNewEntry || strcmp(g_calcDisplay, "ERROR") == 0) {
+        g_calcDisplay[0] = '\0';
+        n = 0;
+        g_calcNewEntry = 0;
+    }
+    if (n < sizeof(g_calcDisplay) - 2) {
+        if (n == 1 && g_calcDisplay[0] == '0') {
+            n = 0;
+        }
+        g_calcDisplay[n] = digit;
+        g_calcDisplay[n + 1] = '\0';
+    }
+}
+
+static void CalcOperator(char op)
+{
+    double value;
+    if (strcmp(g_calcDisplay, "ERROR") == 0) {
+        CalcClear();
+    }
+    value = strtod(g_calcDisplay, NULL);
+    if (g_calcPending != 0 && !g_calcNewEntry) {
+        if (g_calcPending == '/' && value == 0.0) {
+            snprintf(g_calcDisplay, sizeof(g_calcDisplay), "ERROR");
+            g_calcPending = 0;
+            g_calcNewEntry = 1;
+            return;
+        }
+        g_calcAccum = CalcApply(g_calcAccum, value, g_calcPending);
+    } else if (g_calcPending == 0) {
+        g_calcAccum = value;
+    }
+    g_calcPending = op;
+    CalcSet(g_calcAccum);
+    g_calcNewEntry = 1;
+}
+
+static void CalcEquals(void)
+{
+    double value;
+    if (g_calcPending == 0 || strcmp(g_calcDisplay, "ERROR") == 0) {
+        return;
+    }
+    value = strtod(g_calcDisplay, NULL);
+    if (g_calcPending == '/' && value == 0.0) {
+        snprintf(g_calcDisplay, sizeof(g_calcDisplay), "ERROR");
+        g_calcPending = 0;
+        g_calcNewEntry = 1;
+        return;
+    }
+    g_calcAccum = CalcApply(g_calcAccum, value, g_calcPending);
+    g_calcPending = 0;
+    CalcSet(g_calcAccum);
+    g_calcNewEntry = 1;
+    printf("cybermode: calculator result %s\n", g_calcDisplay);
+}
+
+static void CalcInput(char c)
+{
+    if (c >= '0' && c <= '9') {
+        CalcDigit(c);
+    } else if (c == 'C') {
+        CalcClear();
+    } else if (c == '=') {
+        CalcEquals();
+    } else if (c == '+' || c == '-' || c == '*' || c == '/') {
+        CalcOperator(c);
+    }
+}
+
+static char KeyCharacter(int code)
+{
+    static const char letters[26] = {
+        'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P',
+        'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L',
+        'Z', 'X', 'C', 'V', 'B', 'N', 'M'
+    };
+    static const int letterCodes[26] = {
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+        30, 31, 32, 33, 34, 35, 36, 37, 38,
+        44, 45, 46, 47, 48, 49, 50
+    };
+    static const char digits[10] = "1234567890";
+    int i;
+    if (code >= 2 && code <= 11) {
+        return digits[code - 2];
+    }
+    if (code == 57) {
+        return ' ';
+    }
+    if (code == 12) {
+        return '-';
+    }
+    if (code == 52) {
+        return '.';
+    }
+    for (i = 0; i < 26; i++) {
+        if (letterCodes[i] == code) {
+            return letters[i];
+        }
+    }
+    return '\0';
+}
+
+static void AppKey(int code)
+{
+    if (g_screen == 1) {
+        if (code == 14) {
+            NoteBackspace();
+        } else if (code == 28) {
+            NoteAdd('\n');
+        } else {
+            char c = KeyCharacter(code);
+            if (c != '\0') {
+                NoteAdd(c);
+            }
+        }
+    } else if (g_screen == 2) {
+        char c = KeyCharacter(code);
+        if (c >= '0' && c <= '9') {
+            CalcInput(c);
+        } else if (code == 13) {
+            CalcInput(g_shift ? '+' : '=');
+        } else if (code == 78) {
+            CalcInput('+');
+        } else if (code == 12 || code == 74) {
+            CalcInput('-');
+        } else if (code == 55) {
+            CalcInput('*');
+        } else if (code == 53 || code == 98) {
+            CalcInput('/');
+        } else if (code == 28 || code == 96) {
+            CalcInput('=');
+        } else if (code == 46) {
+            CalcInput('C');
+        }
+    }
+}
+
 static void DrawDesktop(void)
 {
     char line[64];
@@ -436,114 +671,265 @@ static void DrawDesktop(void)
 
     FillRect(0, 0, WIDTH, HEIGHT, C_BG);
 
-    /* header */
-    DrawText("CYBERMODE", 24, 22, 4, 6, C_ACCENT);
+    /* desktop header */
+    FillRect(0, 0, WIDTH, 64, C_PANEL);
+    DrawText("CYBERMODE", 24, 18, 4, 6, C_ACCENT);
     ClockText(line, sizeof(line));
-    DrawTextRight(line, WIDTH - 24, 26, 4, 5, C_TEXT);
-    FillRect(24, 58, WIDTH - 48, 2, C_DIM);
+    DrawTextRight(line, WIDTH - 24, 24, 3, 4, C_TEXT);
+    FillRect(24, 62, WIDTH - 48, 2, C_ACCENT);
+    DrawText("YOUR LIGHT DESKTOP", 24, 78, 2, 3, C_MUTED);
 
-    /* launcher row */
+    /* six lightweight apps in a two-row launcher */
     for (i = 0; i < TILE_COUNT; i++) {
         struct Rect r = TileRect(i);
         int active = (i == g_hover);
         FillRect(r.x, r.y, r.w, r.h, active ? C_PANEL_HI : C_PANEL);
         FillRect(r.x, r.y, 3, r.h, (i == g_selected) ? C_ACCENT : C_EDGE);
         StrokeRect(r.x, r.y, r.w, r.h, (i == g_selected) ? C_ACCENT : C_EDGE);
-        DrawText(kTileNames[i], r.x + 16, r.y + 18, 2, 3, C_MUTED);
-        DrawText(kTileValues[i], r.x + 16, r.y + 52, 3, 4, C_TEXT);
+        FillRect(r.x + 18, r.y + 24, 42, 42, C_PANEL_HI);
+        DrawText(kTileNames[i], r.x + 76, r.y + 22, 3, 4, C_TEXT);
+        DrawText(kTileValues[i], r.x + 76, r.y + 58, 2, 3, C_MUTED);
         snprintf(line, sizeof(line), "#%d", i + 1);
-        DrawTextRight(line, r.x + r.w - 12, r.y + 18, 2, 3, C_DIM);
+        DrawText(line, r.x + 31, r.y + 38, 2, 3, C_ACCENT);
+        DrawTextRight(line, r.x + r.w - 12, r.y + 12, 2, 3, C_DIM);
     }
 
-    DrawText("CLICK A TILE OR PRESS 1-4", 24, 300, 2, 3, C_MUTED);
+    DrawText("CLICK AN APP OR PRESS 1 TO 6", 24, 376, 2, 3, C_MUTED);
 
-    /* taskbar */
+    /* fixed taskbar */
     FillRect(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_PANEL);
     FillRect(0, TASKBAR_Y, WIDTH, 1, C_EDGE);
-    snprintf(line, sizeof(line), "INPUT %s", g_inputFd >= 0 ? g_inputName : "NONE");
-    DrawText(line, 16, TASKBAR_Y + 10, 2, 3, g_inputFd >= 0 ? C_TEXT : C_WARN);
-    snprintf(line, sizeof(line), "X%03d Y%03d", g_ptrX, g_ptrY);
-    DrawText(line, 16, TASKBAR_Y + 28, 2, 3, C_MUTED);
-    snprintf(line, sizeof(line), "EV %d  CLICK %d  KEY %d", g_events, g_clicks, g_keys);
-    DrawText(line, 300, TASKBAR_Y + 10, 2, 3, C_MUTED);
-    snprintf(line, sizeof(line), "SCREEN %s", g_screen == 0 ? "DESKTOP" : kTileNames[g_screen - 1]);
-    DrawText(line, 300, TASKBAR_Y + 28, 2, 3, C_MUTED);
-    DrawTextRight("CYBERMODE 0.3", WIDTH - 16, TASKBAR_Y + 18, 2, 3, C_DIM);
+    FillRect(16, TASKBAR_Y + 13, 58, 38, C_PANEL_HI);
+    StrokeRect(16, TASKBAR_Y + 13, 58, 38, C_EDGE);
+    DrawText("CM", 30, TASKBAR_Y + 24, 2, 3, C_ACCENT);
+    DrawText("CYBERMODE", 92, TASKBAR_Y + 12, 2, 3, C_TEXT);
+    DrawText("LIGHT ARM DESKTOP", 92, TASKBAR_Y + 32, 2, 3, C_MUTED);
+    snprintf(line, sizeof(line), "INPUT %.36s  EV %d", g_inputFd >= 0 ? g_inputName : "NONE", g_events);
+    DrawText(line, 360, TASKBAR_Y + 12, 2, 3, g_inputFd >= 0 ? C_TEXT : C_WARN);
+    snprintf(line, sizeof(line), "X%03d Y%03d  CLICK %d", g_ptrX, g_ptrY, g_clicks);
+    DrawText(line, 360, TASKBAR_Y + 32, 2, 3, C_MUTED);
+    DrawTextRight("CYBERMODE 0.4", WIDTH - 16, TASKBAR_Y + 24, 2, 3, C_ACCENT);
+}
+
+static void DrawAppHeader(int which)
+{
+    char line[64];
+    struct Rect back = BackRect();
+    FillRect(0, 0, WIDTH, 56, C_PANEL);
+    DrawText("CYBERMODE", 24, 18, 2, 3, C_ACCENT);
+    ClockText(line, sizeof(line));
+    DrawTextRight(line, WIDTH - 24, 20, 2, 3, C_TEXT);
+    FillRect(back.x, back.y, back.w, back.h, C_PANEL);
+    StrokeRect(back.x, back.y, back.w, back.h, C_ACCENT);
+    DrawText("< BACK", back.x + 14, back.y + 10, 2, 3, C_TEXT);
+    DrawText(kTileNames[which], 168, 76, 4, 5, C_ACCENT);
+    FillRect(168, 132, WIDTH - 192, 2, C_DIM);
+    ClockText(line, sizeof(line));
+    DrawTextRight(line, WIDTH - 24, 84, 2, 3, C_TEXT);
+}
+
+static void DrawAppFooter(void)
+{
+    FillRect(0, 444, WIDTH, 36, C_PANEL);
+    FillRect(0, 444, WIDTH, 1, C_EDGE);
+    DrawText("CYBERMODE", 20, 454, 2, 3, C_ACCENT);
+    DrawText("ESC OR BACK RETURNS HOME", 284, 454, 2, 3, C_MUTED);
+    DrawTextRight("ARM VIRT", WIDTH - 20, 454, 2, 3, C_TEXT);
+}
+
+static void DrawNotesScreen(void)
+{
+    size_t i = 0;
+    int y = 174;
+    char line[64];
+    int n = 0;
+    DrawAppHeader(0);
+    FillRect(64, 150, WIDTH - 128, 246, C_PANEL);
+    StrokeRect(64, 150, WIDTH - 128, 246, C_EDGE);
+    DrawText("SAVED AUTOMATICALLY IN STORAGE DATA", 82, 160, 2, 3, C_ACCENT);
+    while (i < g_notesLen && y < 370) {
+        char c = g_notes[i++];
+        if (c == '\n' || n >= 52) {
+            line[n] = '\0';
+            DrawText(line, 82, y, 2, 2, C_TEXT);
+            n = 0;
+            y += 22;
+            if (c == '\n') {
+                continue;
+            }
+        }
+        line[n++] = c;
+    }
+    if (n > 0 && y < 370) {
+        line[n] = '\0';
+        DrawText(line, 82, y, 2, 2, C_TEXT);
+    }
+    if (g_notesLen == 0) {
+        DrawText("START TYPING TO WRITE A NOTE", 82, 202, 2, 3, C_MUTED);
+    }
+    DrawText("KEYBOARD: TYPE  ENTER: NEW LINE  BACKSPACE: DELETE", 64, 410, 2, 2, C_MUTED);
+}
+
+static void DrawCalculatorScreen(void)
+{
+    static const char *keys[4][4] = {
+        {"7", "8", "9", "/"}, {"4", "5", "6", "*"},
+        {"1", "2", "3", "-"}, {"C", "0", "=", "+"}
+    };
+    int row;
+    int col;
+    DrawAppHeader(1);
+    FillRect(192, 148, 576, 58, C_PANEL);
+    StrokeRect(192, 148, 576, 58, C_EDGE);
+    DrawTextRight(g_calcDisplay, 748, 168, 3, 3, C_TEXT);
+    for (row = 0; row < 4; row++) {
+        for (col = 0; col < 4; col++) {
+            int x = 316 + col * 82;
+            int y = 218 + row * 46;
+            int w = 70;
+            int h = 38;
+            int tw = TextWidth(keys[row][col], 3, 3);
+            FillRect(x, y, w, h, (col == 3 || row == 3) ? C_PANEL_HI : C_PANEL);
+            StrokeRect(x, y, w, h, C_EDGE);
+            DrawText(keys[row][col], x + (w - tw) / 2, y + 12, 3, 3,
+                     (col == 3 || row == 3) ? C_ACCENT : C_TEXT);
+        }
+    }
+    DrawText("CLICK KEYS OR TYPE NUMBERS AND OPERATORS", 64, 416, 2, 2, C_MUTED);
+}
+
+static void LoadFiles(void)
+{
+    DIR *dir = opendir("/storage/data");
+    struct dirent *entry;
+    g_fileCount = 0;
+    g_filesAvailable = (dir != NULL);
+    if (dir == NULL) {
+        return;
+    }
+    while ((entry = readdir(dir)) != NULL && g_fileCount < 9) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        snprintf(g_fileNames[g_fileCount], sizeof(g_fileNames[g_fileCount]), "%.55s", entry->d_name);
+        g_fileCount++;
+    }
+    closedir(dir);
+}
+
+static void DrawFilesScreen(void)
+{
+    int row = 0;
+    DrawAppHeader(2);
+    FillRect(64, 150, WIDTH - 128, 282, C_PANEL);
+    StrokeRect(64, 150, WIDTH - 128, 282, C_EDGE);
+    DrawText("/STORAGE/DATA", 82, 164, 2, 3, C_ACCENT);
+    if (!g_filesAvailable) {
+        DrawText("STORAGE FOLDER IS UNAVAILABLE", 82, 204, 2, 3, C_WARN);
+        return;
+    }
+    while (row < g_fileCount) {
+        char line[64];
+        size_t n;
+        snprintf(line, sizeof(line), "FILE  %.52s", g_fileNames[row]);
+        n = strlen(line);
+        if (n > 52) {
+            line[52] = '\0';
+        }
+        DrawText(line, 82, 198 + row * 24, 2, 2, C_TEXT);
+        row++;
+    }
+    if (row == 0) {
+        DrawText("NO FILES YET  NOTES APP SAVES HERE", 82, 204, 2, 3, C_MUTED);
+    }
+    DrawText("NOTES ARE STORED AS PLAIN TEXT", 82, 408, 2, 2, C_MUTED);
+}
+
+static void DrawWebScreen(void)
+{
+    DrawAppHeader(4);
+    FillRect(72, 158, WIDTH - 144, 46, C_PANEL);
+    StrokeRect(72, 158, WIDTH - 144, 46, C_EDGE);
+    DrawText("CYBERMODE://HOME", 92, 174, 2, 3, C_TEXT);
+    FillRect(72, 226, WIDTH - 144, 170, C_PANEL);
+    StrokeRect(72, 226, WIDTH - 144, 170, C_EDGE);
+    DrawText("CYBERMODE START PAGE", 100, 250, 3, 4, C_ACCENT);
+    DrawText("THIS SMALL BUILD HAS NO WEB ENGINE", 100, 296, 2, 3, C_TEXT);
+    DrawText("AND QEMU NETWORKING IS DISABLED", 100, 326, 2, 3, C_TEXT);
+    DrawText("LOCAL APPS WORK OFFLINE: NOTES CALC FILES", 100, 356, 2, 2, C_MUTED);
+}
+
+static void DrawClockScreen(void)
+{
+    time_t utc = RtcNow();
+    struct tm lt;
+    struct tm gt;
+    int off = CAIRO_STD_OFFSET;
+    char line[80];
+    int i;
+    if (utc == 0) {
+        utc = time(NULL);
+    }
+    CairoNow(utc, &lt, &off);
+    if (gmtime_r(&utc, &gt) == NULL) {
+        gt = lt;
+    }
+    DrawAppHeader(3);
+    FillRect(92, 164, 356, 214, C_PANEL);
+    FillRect(468, 164, 400, 214, C_PANEL);
+    StrokeRect(92, 164, 356, 214, C_EDGE);
+    StrokeRect(468, 164, 400, 214, C_EDGE);
+    DrawText("LOCAL CAIRO", 116, 188, 2, 3, C_ACCENT);
+    snprintf(line, sizeof(line), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
+    DrawText(line, 116, 232, 5, 5, C_TEXT);
+    snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[lt.tm_wday % 7], lt.tm_mday,
+             kMon[lt.tm_mon % 12], lt.tm_year + 1900);
+    DrawText(line, 116, 306, 2, 3, C_MUTED);
+    snprintf(line, sizeof(line), "UTC+%d%s", off / 3600,
+             (off == CAIRO_DST_OFFSET) ? " DST" : "");
+    DrawText(line, 116, 342, 2, 3, C_TEXT);
+    DrawText("UTC", 492, 188, 2, 3, C_ACCENT);
+    snprintf(line, sizeof(line), "%02d:%02d:%02d", gt.tm_hour, gt.tm_min, gt.tm_sec);
+    DrawText(line, 492, 232, 5, 5, C_TEXT);
+    snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[gt.tm_wday % 7], gt.tm_mday,
+             kMon[gt.tm_mon % 12], gt.tm_year + 1900);
+    DrawText(line, 492, 306, 2, 3, C_MUTED);
+    for (i = 0; i < 2; i++) {
+        FillRect(116 + i * 376, 214, 300, 1, C_DIM);
+    }
+}
+
+static void DrawSystemScreen(void)
+{
+    static const char *lines[] = {
+        "OPENHARMONY 5.0.3 SMALL SYSTEM",
+        "LITEOS-A  ARM VIRT  CORTEX-A7",
+        "DISPLAY 960X480 VIRTIO-GPU",
+        "DIRECT FRAMEBUFFER  NO COMPOSITOR",
+        "SIX BUILT-IN LIGHTWEIGHT SCREENS",
+        "QEMU TCG VERIFIED BY GITHUB ACTIONS"
+    };
+    int i;
+    DrawAppHeader(5);
+    FillRect(96, 158, WIDTH - 192, 244, C_PANEL);
+    StrokeRect(96, 158, WIDTH - 192, 244, C_EDGE);
+    for (i = 0; i < 6; i++) {
+        DrawText(lines[i], 124, 184 + i * 34, 2, 3, i == 0 ? C_ACCENT : C_TEXT);
+    }
 }
 
 static void DrawTileScreen(int which)
 {
-    char line[64];
-    struct Rect back = BackRect();
-    int i;
-
     FillRect(0, 0, WIDTH, HEIGHT, C_BG);
-    FillRect(back.x, back.y, back.w, back.h, C_PANEL);
-    StrokeRect(back.x, back.y, back.w, back.h, C_ACCENT);
-    DrawText("< BACK", back.x + 14, back.y + 10, 2, 3, C_TEXT);
-
-    DrawText(kTileNames[which], 160, 62, 5, 7, C_ACCENT);
-    FillRect(160, 62 + 7 * 5 + 10, TextWidth(kTileNames[which], 5, 7), 2, C_ACCENT);
-
-    for (i = 0; i < 4; i++) {
-        int y = 140 + i * 46;
-        FillRect(160, y, WIDTH - 320, 1, C_DIM);
-        switch (which) {
-            case 0:
-                snprintf(line, sizeof(line), "%s",
-                         i == 0 ? "DEVICE /DEV/FB0 VIA VIRTIO-GPU" :
-                         i == 1 ? "MAP 960X480X32 UNCACHED" :
-                         i == 2 ? "DRIVER REFRESHES HOST ON A TIMER" :
-                                  "NO FRAMEWORK, NO COMPOSITOR");
-                break;
-            case 1:
-                snprintf(line, sizeof(line), "%s",
-                         i == 0 ? "KERNEL HUAWEI LITEOS-A" :
-                         i == 1 ? "PRODUCT QEMU_SMALL_SYSTEM_DEMO" :
-                         i == 2 ? "BOARD ARM_VIRT CORTEX-A7" :
-                                  "IMAGE 1.2MB KERNEL + 20MB ROOTFS");
-                break;
-            case 2:
-                snprintf(line, sizeof(line), "%s",
-                         i == 0 ? "VIRTIO-TABLET AND VIRTIO-KEYBOARD" :
-                         i == 1 ? "READ ON THE /DEV/CYBERINPUT RING" :
-                         i == 2 ? "POINTER HIT-TESTS OUR OWN RECTS" :
-                                  "NO SERVICE MANAGER IN THE PATH");
-                break;
-            default: {
-                time_t utc = RtcNow();
-                struct tm lt;
-                struct tm gt;
-                int off = CAIRO_STD_OFFSET;
-
-                if (utc == 0) {
-                    utc = time(NULL);
-                }
-                CairoNow(utc, &lt, &off);
-                if (gmtime_r(&utc, &gt) == NULL) {
-                    gt = lt;
-                }
-                if (i == 0) {
-                    snprintf(line, sizeof(line), "LOCAL AFRICA/CAIRO UTC+%d%s", off / 3600,
-                             (off == CAIRO_DST_OFFSET) ? " DST" : "");
-                } else if (i == 1) {
-                    snprintf(line, sizeof(line), "%s %02d %s %04d  %02d:%02d:%02d",
-                             kWday[lt.tm_wday % 7], lt.tm_mday, kMon[lt.tm_mon % 12],
-                             lt.tm_year + 1900, lt.tm_hour, lt.tm_min, lt.tm_sec);
-                } else if (i == 2) {
-                    snprintf(line, sizeof(line), "UTC %s %02d %s %04d  %02d:%02d:%02d",
-                             kWday[gt.tm_wday % 7], gt.tm_mday, kMon[gt.tm_mon % 12],
-                             gt.tm_year + 1900, gt.tm_hour, gt.tm_min, gt.tm_sec);
-                } else {
-                    snprintf(line, sizeof(line), "PL031 RTC VIA /DEV/MEM");
-                }
-                break;
-            }
-        }
-        DrawText(line, 160, y + 14, 2, 3, C_TEXT);
+    switch (which) {
+        case 0: DrawNotesScreen(); break;
+        case 1: DrawCalculatorScreen(); break;
+        case 2: DrawFilesScreen(); break;
+        case 3: DrawClockScreen(); break;
+        case 4: DrawWebScreen(); break;
+        default: DrawSystemScreen(); break;
     }
-    ClockText(line, sizeof(line));
-    DrawTextRight(line, WIDTH - 24, 26, 3, 4, C_TEXT);
+    DrawAppFooter();
 }
 
 static void DrawFrame(void)
@@ -624,7 +1010,9 @@ static void HandleEvent(uint16_t type, uint16_t code, int32_t value)
         }
         g_ptrSeen = 1;
     } else if (type == EV_KEY) {
-        if ((code == BTN_LEFT || code == BTN_TOUCH) && value == 1) {
+        if (code == 42 || code == 54) {
+            g_shift = (value != 0);
+        } else if ((code == BTN_LEFT || code == BTN_TOUCH) && value == 1) {
             g_clickX = g_ptrX;
             g_clickY = g_ptrY;
             g_clicks++;
@@ -686,13 +1074,33 @@ static void HandleClick(int x, int y)
             if (InRect(&r, x, y)) {
                 g_selected = i;
                 g_screen = i + 1;
+                if (i == 0) {
+                    LoadNotes();
+                } else if (i == 2) {
+                    LoadNotes();
+                    LoadFiles();
+                    printf("cybermode: files notes bytes %lu\n", (unsigned long)g_notesLen);
+                }
                 printf("cybermode: open %s\n", kTileNames[i]);
                 return;
             }
         }
+    } else if (g_screen == 2 && x >= 316 && x < 316 + 4 * 82 &&
+               y >= 218 && y < 218 + 4 * 46) {
+        static const char *keys[4][4] = {
+            {"7", "8", "9", "/"}, {"4", "5", "6", "*"},
+            {"1", "2", "3", "-"}, {"C", "0", "=", "+"}
+        };
+        int row = (y - 218) / 46;
+        int col = (x - 316) / 82;
+        int bx = 316 + col * 82;
+        int by = 218 + row * 46;
+        if (x < bx + 70 && y < by + 38) {
+            CalcInput(keys[row][col][0]);
+        }
     } else {
         struct Rect back = BackRect();
-        if (InRect(&back, x, y)) {
+        if (InRect(&back, x, y) || y >= 444) {
             printf("cybermode: back to desktop\n");
             g_screen = 0;
         }
@@ -701,13 +1109,18 @@ static void HandleClick(int x, int y)
 
 static void HandleKey(int code)
 {
-    if (code >= 2 && code <= 5 && g_screen == 0) { /* 1..4 */
+    if (code >= 2 && code < 2 + TILE_COUNT && g_screen == 0) { /* 1..6 */
         g_selected = code - 2;
         g_screen = code - 1;
+        if (g_screen == 1) {
+            LoadNotes();
+        }
         printf("cybermode: key opens %s\n", kTileNames[code - 2]);
     } else if (code == 1 || code == 158) { /* ESC or BACK */
         g_screen = 0;
         printf("cybermode: key back\n");
+    } else {
+        AppKey(code);
     }
 }
 
@@ -728,6 +1141,7 @@ int main(void)
     printf("cybermode: /dev/fb0 mapped at %p, %dx%d\n", map, WIDTH, HEIGHT);
 
     RtcOpen();
+    LoadNotes();
 
     pthread_t th;
     pthread_create(&th, NULL, InputThread, NULL);

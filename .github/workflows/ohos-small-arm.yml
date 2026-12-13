@@ -78,6 +78,7 @@ jobs:
 
       - name: Cache ccache and prebuilts
         uses: actions/cache@v4
+        id: oh-cache
         with:
           path: |
             /mnt/oh/.ccache
@@ -85,6 +86,11 @@ jobs:
           key: ohos-small-${{ env.PRODUCT }}-${{ env.OH_BRANCH }}-${{ github.sha }}
           restore-keys: |
             ohos-small-${{ env.PRODUCT }}-${{ env.OH_BRANCH }}-
+
+      - name: Report cache restore status
+        run: |
+          echo "Exact cache hit: ${{ steps.oh-cache.outputs.cache-hit }}"
+          du -sh /mnt/oh/.ccache /mnt/oh/prebuilts 2>/dev/null || true
 
       - name: Patch the prebuilts downloader for the mirror's User-Agent check
         run: |
@@ -121,13 +127,14 @@ jobs:
           set -euo pipefail
           IMG=swr.cn-south-1.myhuaweicloud.com/openharmony-docker/docker_oh_small:3.2
           docker pull "$IMG"
-          docker run --rm -v /mnt/oh:/home/openharmony -w /home/openharmony -e PRODUCT="$PRODUCT" "$IMG" \
+          docker run --rm -v /mnt/oh:/home/openharmony -v /mnt/oh/.ccache:/root/.ccache \
+            -w /home/openharmony -e PRODUCT="$PRODUCT" -e CCACHE_DIR=/root/.ccache "$IMG" \
             bash -lc 'set -eo pipefail
               echo "genconfig: $(command -v genconfig)"
               if ! command -v ccache >/dev/null 2>&1; then
                 (apt-get update -qq && apt-get install -y -qq ccache) >/dev/null 2>&1 || echo "ccache not installable, building without it"
               fi
-              export CCACHE_DIR=/home/openharmony/.ccache CCACHE_MAXSIZE=4G CCACHE_BASEDIR=/home/openharmony CCACHE_NOHASHDIR=1
+              export CCACHE_DIR=/root/.ccache CCACHE_MAXSIZE=4G CCACHE_BASEDIR=/home/openharmony CCACHE_NOHASHDIR=1
               CC=""
               if command -v ccache >/dev/null 2>&1; then mkdir -p "$CCACHE_DIR"; ccache -z >/dev/null 2>&1 || true; CC="--ccache"; echo "ccache enabled"; fi
               [ -d prebuilts/clang/ohos/linux-x86_64/llvm ] || bash build/prebuilts_download.sh --skip-ssl
@@ -176,14 +183,14 @@ jobs:
           python3 "$GITHUB_WORKSPACE/ohos-small-arm/mkimg.py" out/smallmmc.img "$ROOTFS" "$USERFS"
           ls -l out/smallmmc.img "$D/OHOS_Image.bin"
           cp "$D/OHOS_Image.bin" out/OHOS_Image.bin
+          sha256sum out/OHOS_Image.bin out/smallmmc.img > out/SHA256SUMS
 
       - name: Boot in QEMU ARM and capture the display
         timeout-minutes: 20
         run: |
-          set -uo pipefail
-          cp "$GITHUB_WORKSPACE/ohos-small-arm/vnccap.py" /mnt/vnccap.py
-          bash "$GITHUB_WORKSPACE/ohos-small-arm/boot-and-shoot.sh" /mnt/oh /mnt/shots "$PRODUCT" || true
-          ls -l /mnt/shots || true
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/ohos-small-arm/boot-and-shoot.sh" /mnt/oh /mnt/shots "$PRODUCT"
+          ls -lh /mnt/shots
 
       - name: Upload artifacts
         if: always()
@@ -193,9 +200,10 @@ jobs:
           path: |
             /mnt/oh/out/OHOS_Image.bin
             /mnt/oh/out/smallmmc.img
+            /mnt/oh/out/SHA256SUMS
             /mnt/shots/*
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Compress the image for release
         if: inputs.publish_release != '0' || startsWith(github.ref, 'refs/tags/')
