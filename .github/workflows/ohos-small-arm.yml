@@ -3,14 +3,10 @@ name: ohos-small-arm
 on:
   workflow_dispatch:
     inputs:
-      cybermode:
-        description: "Swap in the Cybermode UI app (1/0)"
-        required: true
-        default: "1"
       publish_release:
-        description: "Publish the image as a release asset (1/0)"
+        description: "Publish the image as a release asset (1/0; manual default is artifact-only)"
         required: true
-        default: "1"
+        default: "0"
       release_tag:
         description: "Release tag to publish to"
         required: true
@@ -32,7 +28,7 @@ env:
 
 jobs:
   build:
-    name: Build OpenHarmony small system for QEMU ARM and capture the display
+    name: Build Cybermode OS for QEMU ARM and capture the display
     runs-on: ubuntu-22.04
     timeout-minutes: 340
     steps:
@@ -228,7 +224,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
-          name: OpenHarmony small system on QEMU ARM (${{ inputs.release_tag || github.ref_name }})
+          name: Cybermode OS for QEMU ARM (${{ inputs.release_tag || github.ref_name }})
           body_path: ohos-small-arm/RELEASE_NOTES.md
           files: |
             /mnt/oh/out/OHOS_Image.bin

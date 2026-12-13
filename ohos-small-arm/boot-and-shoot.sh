@@ -82,19 +82,26 @@ act tap 0.790 0.340
 sleep 1
 shot 05-files.png
 
+# Open the saved note in the file preview, then return to the file list.
+act tap 0.150 0.423
+sleep 1
+shot 06-files-preview.png
+act tap 0.846 0.356
+sleep 1
+
 # Open the offline web panel, then check the clock and system screens.
 act key esc
 act tap 0.500 0.620
 sleep 1
-shot 06-web.png
+shot 07-web.png
 act key esc
 act key 4
 sleep 1
-shot 07-clock.png
+shot 08-clock.png
 act key esc
 act key 6
 sleep 1
-shot 08-system.png
+shot 09-system.png
 
 for marker in \
   'cybermode: open CALC' \
@@ -103,6 +110,7 @@ for marker in \
   'cybermode: notes saved 5 bytes' \
   'cybermode: open FILES' \
   'cybermode: files notes bytes 5' \
+  'cybermode: files preview notes.txt bytes 5' \
   'cybermode: open WEB' \
   'cybermode: key opens CLOCK' \
   'cybermode: key opens SYSTEM'; do

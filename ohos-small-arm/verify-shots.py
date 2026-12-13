@@ -10,9 +10,10 @@ EXPECTED = (
     "03-calculator-result.png",
     "04-notes.png",
     "05-files.png",
-    "06-web.png",
-    "07-clock.png",
-    "08-system.png",
+    "06-files-preview.png",
+    "07-web.png",
+    "08-clock.png",
+    "09-system.png",
 )
 
 

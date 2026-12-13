@@ -6,7 +6,7 @@ Cybermode is a very small OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vir
 
 - **Notes** — type with the virtual keyboard; text is saved automatically to `/storage/data/notes.txt`.
 - **Calculator** — click the keypad or use the keyboard for addition, subtraction, multiplication, and division.
-- **Files** — lists files in `/storage/data`, including the saved note.
+- **Files** — lists files in `/storage/data` and opens a read-only text preview (up to 2 KB).
 - **Clock** — shows Africa/Cairo local time and UTC, including the configured Egyptian daylight-saving rule.
 - **System** — shows the OpenHarmony version, ARM board, framebuffer, and build details.
 - **Web** — an offline start page that explains the current networking/browser limitation.
@@ -21,7 +21,7 @@ The current small-system product omits both a web rendering engine and a QEMU ne
 
 GitHub Actions workflow: [`.github/workflows/ohos-small-arm.yml`](../.github/workflows/ohos-small-arm.yml). It builds the `qemu_small_system_demo` product from `OpenHarmony-5.0.3-Release`, restores the existing `ccache` and prebuilts cache, builds the ARM kernel/app and disk image, then boots it with QEMU.
 
-The QEMU test drives mouse clicks and keys through QMP and checks that the desktop and app screens render, that Calculator produces `9` for `7 + 2`, and that `HELLO` is saved and read back from the Files app. It captures eight 960×480 screenshots and fails the build if the app did not boot, if the expected interactions did not occur, or if the screenshots are missing/blank.
+The QEMU test drives mouse clicks and keys through QMP and checks that the desktop and app screens render, that Calculator produces `9` for `7 + 2`, and that `HELLO` is saved and opened in the Files app preview. It captures nine 960×480 screenshots and fails the build if the app did not boot, if the expected interactions did not occur, or if the screenshots are missing/blank.
 
 To run the test in the workflow artifact environment, the command is:
 

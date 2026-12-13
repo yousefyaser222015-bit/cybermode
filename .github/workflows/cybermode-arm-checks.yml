@@ -1,0 +1,27 @@
+name: Cybermode ARM source checks
+
+on:
+  push:
+    branches:
+      - ohos-small-arm
+    paths:
+      - "ohos-small-arm/**"
+      - ".github/workflows/ohos-small-arm.yml"
+      - ".github/workflows/cybermode-arm-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  source-checks:
+    name: Syntax-check Cybermode ARM sources
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check scripts and Python
+        run: |
+          set -euo pipefail
+          bash -n ohos-small-arm/boot-and-shoot.sh
+          python3 -m py_compile ohos-small-arm/verify-shots.py ohos-small-arm/qmp_input.py
+      - name: Check C application syntax
+        run: gcc -std=gnu99 -Wall -Wextra -Werror -Wno-unused-parameter -pthread -fsyntax-only ohos-small-arm/cybermode_fb.c

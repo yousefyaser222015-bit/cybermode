@@ -80,6 +80,10 @@ static int g_shift = 0;
 static char g_fileNames[9][56];
 static int g_fileCount = 0;
 static int g_filesAvailable = 1;
+static int g_filePreviewOpen = 0;
+static char g_filePreviewName[56] = "";
+static char g_filePreview[2048];
+static size_t g_filePreviewLen = 0;
 
 /* ---------- drawing ---------- */
 
@@ -817,12 +821,90 @@ static void LoadFiles(void)
     closedir(dir);
 }
 
+static void OpenFilePreview(int index)
+{
+    char path[80];
+    int fd;
+    ssize_t n;
+
+    if (index < 0 || index >= g_fileCount) {
+        return;
+    }
+    snprintf(g_filePreviewName, sizeof(g_filePreviewName), "%s", g_fileNames[index]);
+    snprintf(path, sizeof(path), "/storage/data/%.55s", g_filePreviewName);
+    fd = open(path, O_RDONLY, 0);
+    if (fd < 0) {
+        snprintf(g_filePreview, sizeof(g_filePreview), "CANNOT OPEN FILE");
+        g_filePreviewLen = strlen(g_filePreview);
+    } else {
+        n = read(fd, g_filePreview, sizeof(g_filePreview) - 1);
+        close(fd);
+        if (n < 0) {
+            snprintf(g_filePreview, sizeof(g_filePreview), "READ ERROR");
+            g_filePreviewLen = strlen(g_filePreview);
+        } else {
+            g_filePreview[n] = '\0';
+            g_filePreviewLen = (size_t)n;
+        }
+    }
+    g_filePreviewOpen = 1;
+    printf("cybermode: files preview %s bytes %lu\n", g_filePreviewName,
+           (unsigned long)g_filePreviewLen);
+}
+
+static void DrawFilePreviewText(void)
+{
+    size_t i = 0;
+    int y = 212;
+    int n = 0;
+    char line[56];
+
+    while (i < g_filePreviewLen && y < 394) {
+        char c = g_filePreview[i++];
+        if (c == '\r') {
+            continue;
+        }
+        if (c == '\n' || n >= 55) {
+            line[n] = '\0';
+            DrawText(line, 82, y, 2, 2, C_TEXT);
+            n = 0;
+            y += 18;
+            if (c == '\n') {
+                continue;
+            }
+        }
+        if ((unsigned char)c < 32 || (unsigned char)c > 126) {
+            c = '?';
+        }
+        line[n++] = c;
+    }
+    if (n > 0 && y < 394) {
+        line[n] = '\0';
+        DrawText(line, 82, y, 2, 2, C_TEXT);
+    }
+    if (i < g_filePreviewLen) {
+        DrawText("PREVIEW TRUNCATED AT 2KB", 82, 382, 2, 2, C_MUTED);
+    }
+    if (g_filePreviewLen == 0) {
+        DrawText("FILE IS EMPTY", 82, 212, 2, 3, C_MUTED);
+    }
+}
+
 static void DrawFilesScreen(void)
 {
     int row = 0;
     DrawAppHeader(2);
     FillRect(64, 150, WIDTH - 128, 282, C_PANEL);
     StrokeRect(64, 150, WIDTH - 128, 282, C_EDGE);
+    if (g_filePreviewOpen) {
+        FillRect(756, 156, 112, 30, C_PANEL_HI);
+        StrokeRect(756, 156, 112, 30, C_ACCENT);
+        DrawText("LIST", 790, 165, 2, 3, C_TEXT);
+        DrawText(g_filePreviewName, 82, 164, 2, 3, C_ACCENT);
+        DrawFilePreviewText();
+        DrawText("TEXT PREVIEW - MAXIMUM 2KB", 82, 408, 2, 2, C_MUTED);
+        return;
+    }
     DrawText("/STORAGE/DATA", 82, 164, 2, 3, C_ACCENT);
     if (!g_filesAvailable) {
         DrawText("STORAGE FOLDER IS UNAVAILABLE", 82, 204, 2, 3, C_WARN);
@@ -842,7 +924,7 @@ static void DrawFilesScreen(void)
     if (row == 0) {
         DrawText("NO FILES YET  NOTES APP SAVES HERE", 82, 204, 2, 3, C_MUTED);
     }
-    DrawText("NOTES ARE STORED AS PLAIN TEXT", 82, 408, 2, 2, C_MUTED);
+    DrawText("TAP A FILE TO PREVIEW ITS TEXT", 82, 408, 2, 2, C_MUTED);
 }
 
 static void DrawWebScreen(void)
@@ -1098,6 +1180,20 @@ static void HandleClick(int x, int y)
         if (x < bx + 70 && y < by + 38) {
             CalcInput(keys[row][col][0]);
         }
+    } else if (g_screen == 3) {
+        if (g_filePreviewOpen && x >= 756 && x < 868 && y >= 156 && y < 186) {
+            g_filePreviewOpen = 0;
+            printf("cybermode: files list\n");
+        } else if (!g_filePreviewOpen && g_filesAvailable && x >= 64 && x < 896 &&
+                   y >= 188 && y < 188 + g_fileCount * 24) {
+            OpenFilePreview((y - 188) / 24);
+        } else {
+            struct Rect back = BackRect();
+            if (InRect(&back, x, y) || y >= 444) {
+                printf("cybermode: back to desktop\n");
+                g_screen = 0;
+            }
+        }
     } else {
         struct Rect back = BackRect();
         if (InRect(&back, x, y) || y >= 444) {
@@ -1117,8 +1213,13 @@ static void HandleKey(int code)
         }
         printf("cybermode: key opens %s\n", kTileNames[code - 2]);
     } else if (code == 1 || code == 158) { /* ESC or BACK */
-        g_screen = 0;
-        printf("cybermode: key back\n");
+        if (g_screen == 3 && g_filePreviewOpen) {
+            g_filePreviewOpen = 0;
+            printf("cybermode: files list\n");
+        } else {
+            g_screen = 0;
+            printf("cybermode: key back\n");
+        }
     } else {
         AppKey(code);
     }
