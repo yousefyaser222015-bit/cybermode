@@ -18,39 +18,13 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install mbedTLS headers for the host syntax check
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libmbedtls-dev
       - name: Check scripts and Python
         run: |
           set -euo pipefail
           bash -n ohos-small-arm/boot-and-shoot.sh
           python3 -m py_compile ohos-small-arm/verify-shots.py ohos-small-arm/qmp_input.py ohos-small-arm/apply_cybermode.py
-      - name: Check C application syntax and browser parser tests
+      - name: Check Cybermode framebuffer app syntax
         run: |
           set -euo pipefail
-          TMP=$(mktemp -d)
-          trap 'rm -rf "$TMP"' EXIT
-          python3 - "$TMP" <<'PY'
-          import pathlib, sys
-          root = pathlib.Path('ohos-small-arm')
-          out = pathlib.Path(sys.argv[1])
-          pem_lines = (root / 'test-fixtures/isrg-root-x1.pem').read_text(encoding='ascii').strip().splitlines()
-          ca = ['#ifndef CYBERMODE_PUBLIC_CA_H', '#define CYBERMODE_PUBLIC_CA_H',
-                'static const unsigned char CYBERMODE_PUBLIC_CA_PEM[] =']
-          ca.extend('    "' + line + r'\n"' for line in pem_lines)
-          ca.extend(['    ;', '#endif', ''])
-          (out / 'cybermode_public_ca.h').write_text('\n'.join(ca), encoding='ascii')
-          (out / 'cybermode_public_target.h').write_text(
-              '#ifndef CYBERMODE_PUBLIC_TARGET_H\n#define CYBERMODE_PUBLIC_TARGET_H\n'
-              '#define CYBERMODE_PUBLIC_TEST_FALLBACK_IPS "127.0.0.1"\n#endif\n', encoding='ascii')
-          PY
-          gcc -DMBEDTLS_PLATFORM_TIME_ALT -std=gnu99 -Wall -Wextra -Werror \
-            -Wno-unused-parameter -pthread -I"$TMP" -Iohos-small-arm -fsyntax-only \
-            ohos-small-arm/cybermode_fb.c ohos-small-arm/cybermode_https.c \
-            ohos-small-arm/cybermode_browser.c
-          gcc -std=c99 -Wall -Wextra -Werror -Wno-unused-parameter -Iohos-small-arm \
-            ohos-small-arm/cybermode_browser.c ohos-small-arm/cybermode_browser_test.c \
-            -o "$TMP/browser-test"
-          "$TMP/browser-test"
+          gcc -std=gnu99 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -pthread -Iohos-small-arm -fsyntax-only ohos-small-arm/cybermode_fb.c

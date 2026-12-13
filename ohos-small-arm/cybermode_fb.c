@@ -14,10 +14,6 @@
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,9 +23,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#include <mbedtls/platform_time.h>
-#include "cybermode_browser.h"
-#include "cybermode_https.h"
 
 #define FB_PATH "/dev/fb0"
 #define WIDTH 960
@@ -49,7 +42,7 @@
 #define C_MUTED 0x006C8B96u
 #define C_WARN 0x00E0A030u
 
-#define TILE_COUNT 6
+#define TILE_COUNT 5
 #define TASKBAR_Y 416
 #define TASKBAR_H 64
 
@@ -73,9 +66,9 @@ static volatile int g_events = 0;
 static volatile int g_inputFd = -1;
 static char g_inputName[64] = "none";
 
-static const char *kTileNames[TILE_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "WEB", "SYSTEM"};
+static const char *kTileNames[TILE_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM"};
 static const char *kTileValues[TILE_COUNT] = {
-    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "HTTPS TEXT", "ABOUT"
+    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "ABOUT"
 };
 
 static char g_notes[1024];
@@ -94,24 +87,6 @@ static char g_filePreviewName[56] = "";
 static char g_filePreview[2048];
 static size_t g_filePreviewLen = 0;
 static int g_filePreviewError = 0;
-static volatile int g_netProbeStatus = 0;
-static volatile int g_localHttpsStatus = 0;
-static volatile int g_webStatus = 0;
-static volatile int g_publicRoute = 0;
-static char g_webText[256] = "WAITING FOR PUBLIC HTTPS TEST";
-static pthread_mutex_t g_webMutex = PTHREAD_MUTEX_INITIALIZER;
-#define BROWSER_BODY_CAP 8192
-#define BROWSER_TEXT_CAP 6144
-static char g_browserAddress[CYBERMODE_BROWSER_MAX_URL] =
-    "https://valid.x1.test-certs.letsencrypt.org/";
-static char g_browserText[BROWSER_TEXT_CAP] = "CLICK THE ADDRESS BAR, TYPE A HOST, THEN PRESS ENTER";
-static char g_browserStatus[64] = "HTTPS ONLY - READY";
-static int g_browserLoading = 0;
-static int g_browserEditing = 0;
-static unsigned int g_browserScroll = 0;
-static pthread_mutex_t g_browserMutex = PTHREAD_MUTEX_INITIALIZER;
-static void StartBrowserLoad(void);
-
 /* ---------- drawing ---------- */
 
 static uint32_t Swap(uint32_t c)
@@ -264,7 +239,7 @@ static void DrawPointer(int x, int y)
 
 /* ---------- state ---------- */
 
-static int g_screen = 0; /* 0 = desktop, 1..4 = tile screen */
+static int g_screen = 0; /* 0 = desktop, 1..5 = app screen */
 static int g_selected = -1;
 static int g_hover = -1;
 
@@ -273,9 +248,11 @@ static struct Rect TileRect(int i)
     struct Rect r;
     int tileW = 260;
     int gapX = 20;
-    int x0 = (WIDTH - (3 * tileW + 2 * gapX)) / 2;
-    r.x = x0 + (i % 3) * (tileW + gapX);
-    r.y = 108 + (i / 3) * 134;
+    int columns = i < 3 ? 3 : 2;
+    int column = i < 3 ? i : i - 3;
+    int x0 = (WIDTH - (columns * tileW + (columns - 1) * gapX)) / 2;
+    r.x = x0 + column * (tileW + gapX);
+    r.y = 108 + (i < 3 ? 0 : 134);
     r.w = tileW;
     r.h = 112;
     return r;
@@ -351,18 +328,6 @@ static time_t RtcNow(void)
         return 0;
     }
     return (time_t)v;
-}
-
-static mbedtls_time_t MbedtlsTimeNow(mbedtls_time_t *out)
-{
-    mbedtls_time_t now = (mbedtls_time_t)RtcNow();
-    if (now == 0) {
-        now = (mbedtls_time_t)time(NULL);
-    }
-    if (out != NULL) {
-        *out = now;
-    }
-    return now;
 }
 
 static const char *kWday[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
@@ -659,13 +624,7 @@ static char KeyCharacter(int code)
         return ' ';
     }
     if (code == 12) {
-        return g_shift ? '_' : '-';
-    }
-    if (code == 39) {
-        return g_shift ? ':' : ';';
-    }
-    if (code == 53) {
-        return g_shift ? '?' : '/';
+        return '-';
     }
     if (code == 52) {
         return '.';
@@ -680,7 +639,6 @@ static char KeyCharacter(int code)
 
 static void AppKey(int code)
 {
-    int browser_editing = 0;
     if (g_screen == 1) {
         if (code == 14) {
             NoteBackspace();
@@ -711,55 +669,6 @@ static void AppKey(int code)
         } else if (code == 46) {
             CalcInput('C');
         }
-    } else if (g_screen == 5) {
-        pthread_mutex_lock(&g_browserMutex);
-        browser_editing = g_browserEditing;
-        pthread_mutex_unlock(&g_browserMutex);
-        if (code == 28 || code == 96) {
-            pthread_mutex_lock(&g_browserMutex);
-            g_browserEditing = 0;
-            pthread_mutex_unlock(&g_browserMutex);
-            StartBrowserLoad();
-        } else if (browser_editing) {
-            pthread_mutex_lock(&g_browserMutex);
-            if (code == 14) {
-                size_t length = strlen(g_browserAddress);
-                if (length > 0) {
-                    g_browserAddress[length - 1] = '\0';
-                }
-            } else {
-                char c = KeyCharacter(code);
-                size_t length = strlen(g_browserAddress);
-                if (!g_shift && c >= 'A' && c <= 'Z') {
-                    c = (char)(c - 'A' + 'a');
-                }
-                if (c != '\0' && length + 1 < sizeof(g_browserAddress) &&
-                    ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                     (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' ||
-                     c == ':' || c == '/' || c == '?' || c == ';')) {
-                    g_browserAddress[length] = c;
-                    g_browserAddress[length + 1] = '\0';
-                }
-            }
-            pthread_mutex_unlock(&g_browserMutex);
-        } else if (code == 19) {
-            StartBrowserLoad();
-        } else if (code == 103 || code == 104) {
-            pthread_mutex_lock(&g_browserMutex);
-            g_browserScroll = g_browserScroll > (code == 104 ? 8U : 1U) ?
-                              g_browserScroll - (code == 104 ? 8U : 1U) : 0;
-            pthread_mutex_unlock(&g_browserMutex);
-        } else if (code == 108 || code == 109) {
-            pthread_mutex_lock(&g_browserMutex);
-            if (g_browserScroll < 1000U - (code == 109 ? 8U : 1U)) {
-                g_browserScroll += code == 109 ? 8U : 1U;
-            }
-            pthread_mutex_unlock(&g_browserMutex);
-        } else if (code == 102) {
-            pthread_mutex_lock(&g_browserMutex);
-            g_browserScroll = 0;
-            pthread_mutex_unlock(&g_browserMutex);
-        }
     }
 }
 
@@ -778,7 +687,7 @@ static void DrawDesktop(void)
     FillRect(24, 62, WIDTH - 48, 2, C_ACCENT);
     DrawText("YOUR LIGHT DESKTOP", 24, 78, 2, 3, C_MUTED);
 
-    /* six lightweight apps in a two-row launcher */
+    /* Five lightweight apps; the two lower tiles are centered. */
     for (i = 0; i < TILE_COUNT; i++) {
         struct Rect r = TileRect(i);
         int active = (i == g_hover);
@@ -793,7 +702,7 @@ static void DrawDesktop(void)
         DrawTextRight(line, r.x + r.w - 12, r.y + 12, 2, 3, C_DIM);
     }
 
-    DrawText("CLICK AN APP OR PRESS 1 TO 6", 24, 376, 2, 3, C_MUTED);
+    DrawText("CLICK AN APP OR PRESS 1 TO 5", 24, 376, 2, 3, C_MUTED);
 
     /* fixed taskbar */
     FillRect(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_PANEL);
@@ -1034,306 +943,6 @@ static void DrawFilesScreen(void)
     DrawText("TAP A FILE TO PREVIEW ITS TEXT", 82, 408, 2, 2, C_MUTED);
 }
 
-static void *NetworkProbeThread(void *arg)
-{
-    static const char request[] = "GET /cybermode-probe HTTP/1.0\r\nHost: cybermode\r\n\r\n";
-    int attempt;
-
-    (void)arg;
-    for (attempt = 0; attempt < 60; attempt++) {
-        int fd = socket(AF_INET, SOCK_STREAM, 0);
-        if (fd >= 0) {
-            struct sockaddr_in addr;
-            struct timeval timeout = {2, 0};
-            char response[512];
-            size_t sent = 0;
-            size_t used = 0;
-            ssize_t n;
-
-            memset(&addr, 0, sizeof(addr));
-            addr.sin_family = AF_INET;
-            addr.sin_port = htons(18080);
-            addr.sin_addr.s_addr = inet_addr("10.0.2.2");
-            (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-            (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-            if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-                while (sent < sizeof(request) - 1) {
-                    n = send(fd, request + sent, sizeof(request) - 1 - sent, 0);
-                    if (n <= 0) {
-                        break;
-                    }
-                    sent += (size_t)n;
-                }
-                while (sent == sizeof(request) - 1 && used < sizeof(response) - 1) {
-                    n = recv(fd, response + used, sizeof(response) - 1 - used, 0);
-                    if (n <= 0) {
-                        break;
-                    }
-                    used += (size_t)n;
-                    response[used] = '\0';
-                    if (strstr(response, "CYBERMODE_NET_OK") != NULL) {
-                        close(fd);
-                        g_netProbeStatus = 1;
-                        printf("cybermode: netprobe passed (QEMU host TCP)\n");
-                        return NULL;
-                    }
-                }
-            }
-            close(fd);
-        }
-        sleep(1);
-    }
-    g_netProbeStatus = -1;
-    printf("cybermode: netprobe failed (QEMU host TCP)\n");
-    return NULL;
-}
-
-static void *HttpsFetchThread(void *arg)
-{
-    char localFetched[sizeof(g_webText)];
-    char publicFetched[sizeof(g_webText)];
-    int attempt;
-    int wait;
-    int localPassed = 0;
-
-    (void)arg;
-    for (wait = 0; wait < 65 && g_netProbeStatus == 0; wait++) {
-        sleep(1);
-    }
-    if (g_netProbeStatus <= 0) {
-        printf("cybermode: TCP probe did not pass; attempting HTTPS tests independently\n");
-    }
-    for (attempt = 0; attempt < 3; attempt++) {
-        if (CybermodeHttpsFetchText(localFetched, sizeof(localFetched)) == 0) {
-            pthread_mutex_lock(&g_webMutex);
-            g_localHttpsStatus = 1;
-            pthread_mutex_unlock(&g_webMutex);
-            printf("cybermode: https fetch passed (CA+hostname+date)\n");
-            printf("cybermode: https text %s\n", localFetched);
-            localPassed = 1;
-            break;
-        }
-        sleep(1);
-    }
-    if (!localPassed) {
-        pthread_mutex_lock(&g_webMutex);
-        g_localHttpsStatus = -1;
-        pthread_mutex_unlock(&g_webMutex);
-        printf("cybermode: https fetch failed after retries\n");
-    }
-
-    for (attempt = 0; attempt < 3; attempt++) {
-        int route = 0;
-        if (CybermodeHttpsFetchPublicText(publicFetched, sizeof(publicFetched), &route) == 0) {
-            pthread_mutex_lock(&g_webMutex);
-            snprintf(g_webText, sizeof(g_webText), "%s", publicFetched);
-            g_publicRoute = route;
-            g_webStatus = 1;
-            pthread_mutex_unlock(&g_webMutex);
-            printf("cybermode: public HTTPS passed (CA+hostname+date)\n");
-            printf("cybermode: public HTTPS route %s\n",
-                   route == 1 ? "QEMU DNS" : "runner-resolved IP fallback");
-            printf("cybermode: public HTTPS text %s\n", publicFetched);
-            return NULL;
-        }
-        sleep(1);
-    }
-    pthread_mutex_lock(&g_webMutex);
-    g_webStatus = -1;
-    pthread_mutex_unlock(&g_webMutex);
-    printf("cybermode: public HTTPS failed after retries\n");
-    return NULL;
-}
-
-static void *BrowserFetchThread(void *arg)
-{
-    char url[CYBERMODE_BROWSER_MAX_URL];
-    char normalized[CYBERMODE_BROWSER_MAX_URL];
-    char host[128];
-    char path[512];
-    uint16_t port = 443;
-    char body[BROWSER_BODY_CAP];
-    char text[BROWSER_TEXT_CAP];
-    size_t text_length = 0;
-    int result;
-
-    (void)arg;
-    pthread_mutex_lock(&g_browserMutex);
-    snprintf(url, sizeof(url), "%s", g_browserAddress);
-    pthread_mutex_unlock(&g_browserMutex);
-
-    if (CybermodeBrowserParseUrl(url, host, sizeof(host), &port, path, sizeof(path),
-                                 normalized, sizeof(normalized)) != 0) {
-        result = -1;
-    } else {
-        printf("cybermode: browser GET %s\n", normalized);
-        result = CybermodeHttpsFetchPage(host, port, path, body, sizeof(body));
-        if (result == 0) {
-            text_length = CybermodeBrowserHtmlToText(body, strlen(body), text, sizeof(text));
-            if (text_length == 0) {
-                snprintf(text, sizeof(text), "PAGE LOADED - NO READABLE TEXT");
-            }
-        }
-    }
-
-    pthread_mutex_lock(&g_browserMutex);
-    if (result == 0) {
-        snprintf(g_browserAddress, sizeof(g_browserAddress), "%s", normalized);
-        snprintf(g_browserText, sizeof(g_browserText), "%s", text);
-        snprintf(g_browserStatus, sizeof(g_browserStatus), "SECURE HTTPS - ISRG ROOT X1");
-        g_browserScroll = 0;
-    } else {
-        snprintf(g_browserText, sizeof(g_browserText),
-                 "PAGE LOAD FAILED. CHECK DNS, NETWORK, URL, OR CERTIFICATE.");
-        snprintf(g_browserStatus, sizeof(g_browserStatus), "HTTPS REQUEST FAILED");
-    }
-    g_browserLoading = 0;
-    pthread_mutex_unlock(&g_browserMutex);
-    if (result == 0) {
-        printf("cybermode: browser page loaded (verified HTTPS)\n");
-        printf("cybermode: browser text %.70s\n", text);
-    } else {
-        printf("cybermode: browser page failed (DNS/TLS/HTTP)\n");
-    }
-    return NULL;
-}
-
-static void StartBrowserLoad(void)
-{
-    char url[CYBERMODE_BROWSER_MAX_URL];
-    char normalized[CYBERMODE_BROWSER_MAX_URL];
-    char host[128];
-    char path[512];
-    uint16_t port = 443;
-    pthread_t thread;
-
-    pthread_mutex_lock(&g_browserMutex);
-    if (g_browserLoading) {
-        pthread_mutex_unlock(&g_browserMutex);
-        return;
-    }
-    snprintf(url, sizeof(url), "%s", g_browserAddress);
-    pthread_mutex_unlock(&g_browserMutex);
-
-    if (CybermodeBrowserParseUrl(url, host, sizeof(host), &port, path, sizeof(path),
-                                 normalized, sizeof(normalized)) != 0) {
-        pthread_mutex_lock(&g_browserMutex);
-        snprintf(g_browserStatus, sizeof(g_browserStatus), "INVALID HTTPS ADDRESS");
-        snprintf(g_browserText, sizeof(g_browserText),
-                 "USE A HOSTNAME OR HTTPS URL. PLAIN HTTP IS DISABLED.");
-        pthread_mutex_unlock(&g_browserMutex);
-        return;
-    }
-    pthread_mutex_lock(&g_browserMutex);
-    snprintf(g_browserAddress, sizeof(g_browserAddress), "%s", normalized);
-    snprintf(g_browserStatus, sizeof(g_browserStatus), "LOADING - VERIFYING HTTPS CERTIFICATE");
-    snprintf(g_browserText, sizeof(g_browserText), "CONNECTING TO %s", host);
-    g_browserLoading = 1;
-    g_browserEditing = 0;
-    g_browserScroll = 0;
-    pthread_mutex_unlock(&g_browserMutex);
-    if (pthread_create(&thread, NULL, BrowserFetchThread, NULL) != 0) {
-        pthread_mutex_lock(&g_browserMutex);
-        g_browserLoading = 0;
-        snprintf(g_browserStatus, sizeof(g_browserStatus), "COULD NOT START REQUEST");
-        pthread_mutex_unlock(&g_browserMutex);
-        return;
-    }
-    pthread_detach(thread);
-}
-
-static unsigned int BrowserLineCount(const char *text)
-{
-    unsigned int lines = 0;
-    const char *p = text;
-    if (*p == '\0') {
-        return 1;
-    }
-    while (*p != '\0') {
-        size_t length = 0;
-        while (*p != '\0' && *p != '\n') {
-            p++;
-            length++;
-        }
-        lines += (unsigned int)((length + 63) / 64);
-        if (length == 0) {
-            lines++;
-        }
-        if (*p == '\n') {
-            p++;
-        }
-    }
-    return lines;
-}
-
-static void DrawWebScreen(void)
-{
-    char address[CYBERMODE_BROWSER_MAX_URL];
-    char addressLine[56];
-    char text[BROWSER_TEXT_CAP];
-    char status[64];
-    unsigned int total;
-    unsigned int line_number = 0;
-    unsigned int shown = 0;
-    unsigned int scroll;
-    int editing;
-    const char *p;
-    pthread_mutex_lock(&g_browserMutex);
-    snprintf(address, sizeof(address), "%s", g_browserAddress);
-    snprintf(text, sizeof(text), "%s", g_browserText);
-    snprintf(status, sizeof(status), "%s", g_browserStatus);
-    editing = g_browserEditing;
-    scroll = g_browserScroll;
-    pthread_mutex_unlock(&g_browserMutex);
-    DrawAppHeader(4);
-    FillRect(72, 150, WIDTH - 144, 44, C_PANEL);
-    StrokeRect(72, 150, WIDTH - 144, 44, C_EDGE);
-    DrawText("URL", 84, 166, 2, 3, C_ACCENT);
-    snprintf(addressLine, sizeof(addressLine), "%.52s", address);
-    DrawText(addressLine, 132, 166, 2, 2, editing ? C_ACCENT : C_TEXT);
-    FillRect(810, 150, 78, 44, C_PANEL_HI);
-    StrokeRect(810, 150, 78, 44, C_ACCENT);
-    DrawText("GO", 834, 166, 2, 3, C_TEXT);
-    DrawText(status, 84, 204, 2, 2, C_ACCENT);
-    if (editing) {
-        DrawText("EDITING ADDRESS - ENTER TO LOAD", 540, 204, 2, 2, C_MUTED);
-    }
-    FillRect(72, 226, WIDTH - 144, 184, C_PANEL);
-    StrokeRect(72, 226, WIDTH - 144, 184, C_EDGE);
-    DrawText("PAGE TEXT", 88, 234, 2, 3, C_ACCENT);
-    total = BrowserLineCount(text);
-    if (scroll > (total > 8 ? total - 8 : 0)) {
-        scroll = total > 8 ? total - 8 : 0;
-    }
-    {
-        char count[32];
-        unsigned int end = scroll + 8 < total ? scroll + 8 : total;
-        snprintf(count, sizeof(count), "LINES %u-%u/%u", scroll + 1, end, total);
-        DrawTextRight(count, 872, 234, 2, 2, C_MUTED);
-    }
-    p = text;
-    while (*p != '\0' && shown < 8) {
-        char line[65];
-        int length = 0;
-        while (*p != '\0' && *p != '\n' && length < 64) {
-            line[length++] = *p++;
-        }
-        if (*p == '\n') {
-            p++;
-        }
-        line[length] = '\0';
-        if (line_number++ >= scroll) {
-            DrawText(line, 90, 252 + (int)shown * 18, 2, 2, C_TEXT);
-            shown++;
-        }
-    }
-    if (shown == 0) {
-        DrawText("NO PAGE TEXT", 90, 252, 2, 2, C_MUTED);
-    }
-    DrawText("CLICK URL TO EDIT - ENTER LOADS - UP/DOWN SCROLL - ESC HOME",
-             84, 416, 2, 2, C_MUTED);
-}
-
 static void DrawClockScreen(void)
 {
     time_t utc = RtcNow();
@@ -1381,11 +990,11 @@ static void DrawSystemScreen(void)
         "LITEOS-A  ARM VIRT  CORTEX-A7",
         "DISPLAY 960X480 VIRTIO-GPU",
         "DIRECT FRAMEBUFFER  NO COMPOSITOR",
-        "SIX BUILT-IN LIGHTWEIGHT SCREENS",
+        "FIVE BUILT-IN LIGHTWEIGHT APPS",
         "QEMU TCG VERIFIED BY GITHUB ACTIONS"
     };
     int i;
-    DrawAppHeader(5);
+    DrawAppHeader(4);
     FillRect(96, 158, WIDTH - 192, 244, C_PANEL);
     StrokeRect(96, 158, WIDTH - 192, 244, C_EDGE);
     for (i = 0; i < 6; i++) {
@@ -1401,8 +1010,7 @@ static void DrawTileScreen(int which)
         case 1: DrawCalculatorScreen(); break;
         case 2: DrawFilesScreen(); break;
         case 3: DrawClockScreen(); break;
-        case 4: DrawWebScreen(); break;
-        default: DrawSystemScreen(); break;
+        case 4: DrawSystemScreen(); break;
     }
     DrawAppFooter();
 }
@@ -1592,26 +1200,6 @@ static void HandleClick(int x, int y)
                 g_screen = 0;
             }
         }
-    } else if (g_screen == 5) {
-        if (y >= 150 && y < 194 && x >= 810 && x < 888) {
-            StartBrowserLoad();
-        } else if (y >= 150 && y < 194 && x >= 72 && x < 804) {
-            pthread_mutex_lock(&g_browserMutex);
-            if (!g_browserLoading) {
-                g_browserAddress[0] = '\0';
-                g_browserEditing = 1;
-                snprintf(g_browserStatus, sizeof(g_browserStatus), "TYPE HTTPS ADDRESS");
-                snprintf(g_browserText, sizeof(g_browserText),
-                         "ENTER A HOSTNAME OR HTTPS URL, THEN PRESS ENTER");
-            }
-            pthread_mutex_unlock(&g_browserMutex);
-        } else {
-            struct Rect back = BackRect();
-            if (InRect(&back, x, y) || y >= 444) {
-                printf("cybermode: back to desktop\n");
-                g_screen = 0;
-            }
-        }
     } else {
         struct Rect back = BackRect();
         if (InRect(&back, x, y) || y >= 444) {
@@ -1623,7 +1211,7 @@ static void HandleClick(int x, int y)
 
 static void HandleKey(int code)
 {
-    if (code >= 2 && code < 2 + TILE_COUNT && g_screen == 0) { /* 1..6 */
+    if (code >= 2 && code < 2 + TILE_COUNT && g_screen == 0) { /* 1..5 */
         g_selected = code - 2;
         g_screen = code - 1;
         if (g_screen == 1) {
@@ -1663,22 +1251,7 @@ int main(void)
     LoadNotes();
 
     pthread_t th;
-    pthread_t netTh;
-    pthread_t httpsTh;
     pthread_create(&th, NULL, InputThread, NULL);
-    if (mbedtls_platform_set_time(MbedtlsTimeNow) != 0) {
-        printf("cybermode: mbedTLS RTC clock setup failed\n");
-    } else {
-        printf("cybermode: mbedTLS RTC clock set to %lu\n", (unsigned long)RtcNow());
-    }
-    if (pthread_create(&netTh, NULL, NetworkProbeThread, NULL) != 0) {
-        g_netProbeStatus = -1;
-        printf("cybermode: netprobe thread could not start\n");
-    }
-    if (pthread_create(&httpsTh, NULL, HttpsFetchThread, NULL) != 0) {
-        g_webStatus = -1;
-        printf("cybermode: https fetch thread could not start\n");
-    }
 
     int tick = 0;
     int lastClicks = 0;

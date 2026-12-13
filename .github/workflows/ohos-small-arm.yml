@@ -52,21 +52,6 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Resolve public HTTPS test target for guest IP fallback
-        run: |
-          python3 - <<'PY'
-          import os, socket
-          host = 'valid.x1.test-certs.letsencrypt.org'
-          records = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
-          ips = list(dict.fromkeys(record[4][0] for record in records))[:4]
-          if not ips:
-              raise SystemExit('public HTTPS test host resolved to no IPv4 addresses')
-          value = ','.join(ips)
-          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
-              env.write(f'CYBERMODE_PUBLIC_TEST_IPV4S={value}\n')
-          print(f'Public HTTPS test fallback IPv4 addresses: {value}')
-          PY
-
       - name: Install repo
         run: |
           mkdir -p "$HOME/bin"
