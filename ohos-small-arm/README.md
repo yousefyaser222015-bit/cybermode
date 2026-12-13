@@ -6,7 +6,7 @@ Cybermode is a very small OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vir
 
 - **Notes** — type with the virtual keyboard; text is saved automatically to `/storage/data/notes.txt`.
 - **Calculator** — click the keypad or use the keyboard for addition, subtraction, multiplication, and division.
-- **Files** — lists files in `/storage/data` and opens a read-only text preview (up to 2 KB).
+- **Files** — lists files and folders in `/storage/data`; regular files have a read-only text preview (up to 2 KB).
 - **Clock** — shows Africa/Cairo local time and UTC, including the configured Egyptian daylight-saving rule.
 - **System** — shows the OpenHarmony version, ARM board, framebuffer, and build details.
 - **Web** — an offline start page that explains the current networking/browser limitation.

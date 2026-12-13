@@ -82,8 +82,9 @@ act tap 0.790 0.340
 sleep 1
 shot 05-files.png
 
+# The storage root has SYSTEM, VERIFY, and LOG directories before notes.txt.
 # Open the saved note in the file preview, then return to the file list.
-act tap 0.150 0.423
+act tap 0.150 0.573
 sleep 1
 shot 06-files-preview.png
 act tap 0.846 0.356

@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -78,12 +79,14 @@ static char g_calcPending = 0;
 static int g_calcNewEntry = 1;
 static int g_shift = 0;
 static char g_fileNames[9][56];
+static char g_fileTypes[9];
 static int g_fileCount = 0;
 static int g_filesAvailable = 1;
 static int g_filePreviewOpen = 0;
 static char g_filePreviewName[56] = "";
 static char g_filePreview[2048];
 static size_t g_filePreviewLen = 0;
+static int g_filePreviewError = 0;
 
 /* ---------- drawing ---------- */
 
@@ -806,6 +809,8 @@ static void LoadFiles(void)
 {
     DIR *dir = opendir("/storage/data");
     struct dirent *entry;
+    char path[80];
+    struct stat st;
     g_fileCount = 0;
     g_filesAvailable = (dir != NULL);
     if (dir == NULL) {
@@ -816,6 +821,8 @@ static void LoadFiles(void)
             continue;
         }
         snprintf(g_fileNames[g_fileCount], sizeof(g_fileNames[g_fileCount]), "%.55s", entry->d_name);
+        snprintf(path, sizeof(path), "/storage/data/%.55s", g_fileNames[g_fileCount]);
+        g_fileTypes[g_fileCount] = (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 'D' : 'F';
         g_fileCount++;
     }
     closedir(dir);
@@ -832,14 +839,17 @@ static void OpenFilePreview(int index)
     }
     snprintf(g_filePreviewName, sizeof(g_filePreviewName), "%s", g_fileNames[index]);
     snprintf(path, sizeof(path), "/storage/data/%.55s", g_filePreviewName);
+    g_filePreviewError = 0;
     fd = open(path, O_RDONLY, 0);
     if (fd < 0) {
+        g_filePreviewError = 1;
         snprintf(g_filePreview, sizeof(g_filePreview), "CANNOT OPEN FILE");
         g_filePreviewLen = strlen(g_filePreview);
     } else {
         n = read(fd, g_filePreview, sizeof(g_filePreview) - 1);
         close(fd);
         if (n < 0) {
+            g_filePreviewError = 1;
             snprintf(g_filePreview, sizeof(g_filePreview), "READ ERROR");
             g_filePreviewLen = strlen(g_filePreview);
         } else {
@@ -848,8 +858,12 @@ static void OpenFilePreview(int index)
         }
     }
     g_filePreviewOpen = 1;
-    printf("cybermode: files preview %s bytes %lu\n", g_filePreviewName,
-           (unsigned long)g_filePreviewLen);
+    if (g_filePreviewError) {
+        printf("cybermode: files preview %s error\n", g_filePreviewName);
+    } else {
+        printf("cybermode: files preview %s bytes %lu\n", g_filePreviewName,
+               (unsigned long)g_filePreviewLen);
+    }
 }
 
 static void DrawFilePreviewText(void)
@@ -913,7 +927,8 @@ static void DrawFilesScreen(void)
     while (row < g_fileCount) {
         char line[64];
         size_t n;
-        snprintf(line, sizeof(line), "FILE  %.52s", g_fileNames[row]);
+        snprintf(line, sizeof(line), "%s  %.52s", g_fileTypes[row] == 'D' ? "DIR" : "FILE",
+                 g_fileNames[row]);
         n = strlen(line);
         if (n > 52) {
             line[52] = '\0';
@@ -1186,7 +1201,12 @@ static void HandleClick(int x, int y)
             printf("cybermode: files list\n");
         } else if (!g_filePreviewOpen && g_filesAvailable && x >= 64 && x < 896 &&
                    y >= 188 && y < 188 + g_fileCount * 24) {
-            OpenFilePreview((y - 188) / 24);
+            int row = (y - 188) / 24;
+            if (g_fileTypes[row] == 'D') {
+                printf("cybermode: files directory %s\n", g_fileNames[row]);
+            } else {
+                OpenFilePreview(row);
+            }
         } else {
             struct Rect back = BackRect();
             if (InRect(&back, x, y) || y >= 444) {
