@@ -14,7 +14,7 @@ ls -l "$KERNEL" "$IMG"
 rm -f /tmp/ser /tmp/qmp.sock "$LOG"
 mkfifo /tmp/ser
 qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 -smp cpus=1 -m 1G \
-  -bios "$KERNEL" -global virtio-mmio.force-legacy=false \
+  -snapshot -bios "$KERNEL" -global virtio-mmio.force-legacy=false \
   -device virtio-gpu-device,xres=960,yres=480 -device virtio-tablet-device \
   -device virtio-keyboard-device \
   -display none -vnc 127.0.0.1:20 \

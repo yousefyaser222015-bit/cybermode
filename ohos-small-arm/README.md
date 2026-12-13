@@ -16,7 +16,7 @@ The desktop has a five-app launcher, pointer input, a taskbar-style footer, and 
 
 GitHub Actions workflow: [`.github/workflows/ohos-small-arm.yml`](../.github/workflows/ohos-small-arm.yml). It builds the `qemu_small_system_demo` product from `OpenHarmony-5.0.3-Release`, restores the existing `ccache` and prebuilts cache, builds the ARM kernel and Cybermode app, packages a boot disk image, and starts it under QEMU ARM.
 
-The QEMU interaction test checks that the desktop and app screens render, Calculator produces `9` for `7 + 2`, Notes saves `HELLO`, Files opens the saved note preview, and Clock and System screens open. It captures eight 960×480 screenshots and rejects incomplete VNC frames. `SHA256SUMS` is refreshed after QEMU because the guest writes test data to the MMC image.
+The QEMU interaction test checks that the desktop and app screens render, Calculator produces `9` for `7 + 2`, Notes saves `HELLO`, Files opens the saved note preview, and Clock and System screens open. It captures eight 960×480 screenshots and rejects incomplete VNC frames. QEMU runs with a temporary disk snapshot, so test writes are discarded and the packaged MMC image stays clean.
 
 To run the interaction test in the workflow artifact environment:
 
@@ -30,7 +30,7 @@ The QEMU arguments used by CI:
 
 ```bash
 qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 \
-  -smp cpus=1 -m 1G -bios OHOS_Image.bin \
+  -smp cpus=1 -m 1G -snapshot -bios OHOS_Image.bin \
   -global virtio-mmio.force-legacy=false \
   -device virtio-gpu-device,xres=960,yres=480 \
   -device virtio-tablet-device -device virtio-keyboard-device \
