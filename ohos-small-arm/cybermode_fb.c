@@ -1033,13 +1033,7 @@ static void *HttpsFetchThread(void *arg)
         sleep(1);
     }
     if (g_netProbeStatus <= 0) {
-        pthread_mutex_lock(&g_webMutex);
-        g_localHttpsStatus = -1;
-        g_webStatus = -1;
-        pthread_mutex_unlock(&g_webMutex);
-        printf("cybermode: https fetch failed after retries\n");
-        printf("cybermode: public HTTPS failed before network readiness\n");
-        return NULL;
+        printf("cybermode: TCP probe did not pass; attempting HTTPS tests independently\n");
     }
     for (attempt = 0; attempt < 3; attempt++) {
         if (CybermodeHttpsFetchText(localFetched, sizeof(localFetched)) == 0) {

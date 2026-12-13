@@ -100,8 +100,8 @@ shot() {
   local name=$1
   local attempt
   for attempt in 1 2 3 4 5; do
-    python3 "$HERE/vnccap.py" 127.0.0.1 5920 "$OUT/$name"
-    if python3 - "$OUT/$name" <<'PY' >/dev/null 2>&1
+    if python3 "$HERE/vnccap.py" 127.0.0.1 5920 "$OUT/$name" && \
+       python3 - "$OUT/$name" <<'PY' >/dev/null 2>&1
 from PIL import Image
 import sys
 image = Image.open(sys.argv[1]).convert("RGB")
@@ -113,7 +113,7 @@ PY
     sleep 0.2
   done
   echo "screenshot still appears partial after retries: $name" >&2
-  test -s "$OUT/$name"
+  return 1
 }
 act() { python3 "$HERE/qmp_input.py" "$@"; }
 

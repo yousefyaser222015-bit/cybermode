@@ -35,6 +35,7 @@ def capture(host, port, out):
     s.sendall(struct.pack(">BBH", 2, 0, 1) + struct.pack(">i", 0))
     s.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, w, h))
     img = None
+    coverage = None
     got = 0
     while got < 1:
         mtype = recvn(s, 1)[0]
@@ -43,6 +44,7 @@ def capture(host, port, out):
             nrects = struct.unpack(">H", recvn(s, 2))[0]
             if img is None:
                 img = Image.new("RGB", (w, h))
+                coverage = Image.new("1", (w, h), 0)
             for _ in range(nrects):
                 x, y, rw, rh, enc = struct.unpack(">HHHHi", recvn(s, 12))
                 if enc != 0:
@@ -62,6 +64,7 @@ def capture(host, port, out):
                     rgb[i * 3 + 1] = g * 255 // gmax
                     rgb[i * 3 + 2] = b * 255 // bmax
                 img.paste(Image.frombytes("RGB", (rw, rh), bytes(rgb)), (x, y))
+                coverage.paste(1, (x, y, x + rw, y + rh))
             got += 1
         elif mtype == 1:  # SetColourMapEntries
             recvn(s, 1)
@@ -76,6 +79,8 @@ def capture(host, port, out):
         else:
             raise RuntimeError("unknown server message %d" % mtype)
     s.close()
+    if coverage is None or coverage.histogram()[0] != 0:
+        raise RuntimeError("incomplete framebuffer update; refusing partial screenshot")
     img.save(out)
     print("saved %s %dx%d" % (out, w, h))
 
