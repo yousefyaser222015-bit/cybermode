@@ -77,7 +77,7 @@ jobs:
           du -sh /mnt/oh; df -h /mnt
 
       - name: Cache ccache and prebuilts
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         id: oh-cache
         with:
           path: |
@@ -150,6 +150,15 @@ jobs:
       - name: Hand the ccache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" /mnt/oh/.ccache 2>/dev/null || true
+
+      - name: Save ccache and prebuilts after compile
+        if: always() && steps.oh-cache.outcome == 'success' && steps.oh-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /mnt/oh/.ccache
+            /mnt/oh/prebuilts
+          key: ohos-small-${{ env.PRODUCT }}-${{ env.OH_BRANCH }}-${{ github.sha }}
 
       - name: Build the boot disk image
         run: |
