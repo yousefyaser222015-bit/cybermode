@@ -17,21 +17,47 @@ qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 -smp cpus=1 -m 1G
   -bios "$KERNEL" -global virtio-mmio.force-legacy=false \
   -device virtio-gpu-device,xres=960,yres=480 -device virtio-tablet-device \
   -device virtio-keyboard-device \
-  -display none -vnc 127.0.0.1:20 -nic none \
+  -display none -vnc 127.0.0.1:20 \
+  -netdev user,id=net0 -device virtio-net-device,netdev=net0,mac=12:22:33:44:55:66 \
   -drive if=none,file="$IMG",format=raw,id=mmc -device virtio-blk-device,drive=mmc \
   -device virtio-rng-device \
   -qmp unix:/tmp/qmp.sock,server,nowait \
   -serial mon:stdio < /tmp/ser > "$LOG" 2>&1 &
 QPID=$!
 exec 3> /tmp/ser
+NETPID=
 cleanup() {
   exec 3>&- 2>/dev/null || true
   if kill -0 "$QPID" 2>/dev/null; then
     kill -TERM "$QPID" 2>/dev/null || true
     wait "$QPID" 2>/dev/null || true
   fi
+  if [[ -n "$NETPID" ]] && kill -0 "$NETPID" 2>/dev/null; then
+    kill -TERM "$NETPID" 2>/dev/null || true
+    wait "$NETPID" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
+
+python3 "$HERE/net-smoke-server.py" > "$OUT/net-smoke-server.log" 2>&1 &
+NETPID=$!
+server_ready=0
+for i in $(seq 1 20); do
+  if ! kill -0 "$NETPID" 2>/dev/null; then
+    cat "$OUT/net-smoke-server.log"
+    echo "QEMU host TCP test server failed to start"
+    exit 1
+  fi
+  if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 18080), timeout=1); s.close()' >/dev/null 2>&1; then
+    server_ready=1
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$server_ready" != 1 ]]; then
+  echo "QEMU host TCP test server did not become ready"
+  exit 1
+fi
 
 ready=0
 for i in $(seq 1 180); do
@@ -104,6 +130,14 @@ act key 6
 sleep 1
 shot 09-system.png
 
+for i in $(seq 1 60); do
+  if grep -Fq 'cybermode: netprobe passed (QEMU host TCP)' "$LOG" || \
+     grep -Fq 'cybermode: netprobe failed (QEMU host TCP)' "$LOG"; then
+    break
+  fi
+  sleep 1
+done
+
 for marker in \
   'cybermode: open CALC' \
   'cybermode: calculator result 9' \
@@ -113,6 +147,7 @@ for marker in \
   'cybermode: files notes bytes 5' \
   'cybermode: files preview notes.txt bytes 5' \
   'cybermode: open WEB' \
+  'cybermode: netprobe passed (QEMU host TCP)' \
   'cybermode: key opens CLOCK' \
   'cybermode: key opens SYSTEM'; do
   grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }

@@ -197,6 +197,18 @@ jobs:
           bash "$GITHUB_WORKSPACE/ohos-small-arm/boot-and-shoot.sh" /mnt/oh /mnt/shots "$PRODUCT"
           ls -lh /mnt/shots
 
+      - name: Refresh image checksums after QEMU guest tests
+        if: always()
+        run: |
+          set -euo pipefail
+          cd /mnt/oh/out
+          if [[ -f OHOS_Image.bin && -f smallmmc.img ]]; then
+            sha256sum OHOS_Image.bin smallmmc.img > SHA256SUMS
+            cat SHA256SUMS
+          else
+            echo "Build images are unavailable; no checksums to refresh"
+          fi
+
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4

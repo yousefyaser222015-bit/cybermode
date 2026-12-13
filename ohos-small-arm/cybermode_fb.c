@@ -14,6 +14,10 @@
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -68,7 +72,7 @@ static char g_inputName[64] = "none";
 
 static const char *kTileNames[TILE_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "WEB", "SYSTEM"};
 static const char *kTileValues[TILE_COUNT] = {
-    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "OFFLINE HOME", "ABOUT"
+    "LOCAL TEXT", "BASIC MATH", "DATA FOLDER", "CAIRO TIME", "WEB STATUS", "ABOUT"
 };
 
 static char g_notes[1024];
@@ -87,6 +91,7 @@ static char g_filePreviewName[56] = "";
 static char g_filePreview[2048];
 static size_t g_filePreviewLen = 0;
 static int g_filePreviewError = 0;
+static volatile int g_netProbeStatus = 0;
 
 /* ---------- drawing ---------- */
 
@@ -942,6 +947,60 @@ static void DrawFilesScreen(void)
     DrawText("TAP A FILE TO PREVIEW ITS TEXT", 82, 408, 2, 2, C_MUTED);
 }
 
+static void *NetworkProbeThread(void *arg)
+{
+    static const char request[] = "GET /cybermode-probe HTTP/1.0\r\nHost: cybermode\r\n\r\n";
+    int attempt;
+
+    (void)arg;
+    for (attempt = 0; attempt < 60; attempt++) {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd >= 0) {
+            struct sockaddr_in addr;
+            struct timeval timeout = {2, 0};
+            char response[512];
+            size_t sent = 0;
+            size_t used = 0;
+            ssize_t n;
+
+            memset(&addr, 0, sizeof(addr));
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(18080);
+            addr.sin_addr.s_addr = inet_addr("10.0.2.2");
+            (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+            if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+                while (sent < sizeof(request) - 1) {
+                    n = send(fd, request + sent, sizeof(request) - 1 - sent, 0);
+                    if (n <= 0) {
+                        break;
+                    }
+                    sent += (size_t)n;
+                }
+                while (sent == sizeof(request) - 1 && used < sizeof(response) - 1) {
+                    n = recv(fd, response + used, sizeof(response) - 1 - used, 0);
+                    if (n <= 0) {
+                        break;
+                    }
+                    used += (size_t)n;
+                    response[used] = '\0';
+                    if (strstr(response, "CYBERMODE_NET_OK") != NULL) {
+                        close(fd);
+                        g_netProbeStatus = 1;
+                        printf("cybermode: netprobe passed (QEMU host TCP)\n");
+                        return NULL;
+                    }
+                }
+            }
+            close(fd);
+        }
+        sleep(1);
+    }
+    g_netProbeStatus = -1;
+    printf("cybermode: netprobe failed (QEMU host TCP)\n");
+    return NULL;
+}
+
 static void DrawWebScreen(void)
 {
     DrawAppHeader(4);
@@ -950,9 +1009,15 @@ static void DrawWebScreen(void)
     DrawText("CYBERMODE://HOME", 92, 174, 2, 3, C_TEXT);
     FillRect(72, 226, WIDTH - 144, 170, C_PANEL);
     StrokeRect(72, 226, WIDTH - 144, 170, C_EDGE);
-    DrawText("CYBERMODE START PAGE", 100, 250, 3, 4, C_ACCENT);
-    DrawText("THIS SMALL BUILD HAS NO WEB ENGINE", 100, 296, 2, 3, C_TEXT);
-    DrawText("AND QEMU NETWORKING IS DISABLED", 100, 326, 2, 3, C_TEXT);
+    DrawText("CYBERMODE WEB STATUS", 100, 250, 3, 4, C_ACCENT);
+    DrawText("NO BROWSER ENGINE IN THIS BUILD", 100, 296, 2, 3, C_TEXT);
+    if (g_netProbeStatus > 0) {
+        DrawText("QEMU HOST TCP TEST PASSED", 100, 326, 2, 3, C_ACCENT);
+    } else if (g_netProbeStatus < 0) {
+        DrawText("QEMU NETWORK TEST FAILED", 100, 326, 2, 3, C_WARN);
+    } else {
+        DrawText("TESTING QEMU NETWORK PATH...", 100, 326, 2, 3, C_TEXT);
+    }
     DrawText("LOCAL APPS WORK OFFLINE: NOTES CALC FILES", 100, 356, 2, 2, C_MUTED);
 }
 
@@ -1265,7 +1330,12 @@ int main(void)
     LoadNotes();
 
     pthread_t th;
+    pthread_t netTh;
     pthread_create(&th, NULL, InputThread, NULL);
+    if (pthread_create(&netTh, NULL, NetworkProbeThread, NULL) != 0) {
+        g_netProbeStatus = -1;
+        printf("cybermode: netprobe thread could not start\n");
+    }
 
     int tick = 0;
     int lastClicks = 0;

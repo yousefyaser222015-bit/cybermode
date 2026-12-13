@@ -5,7 +5,7 @@ Run from the OpenHarmony source root. Replaces the product config, the product's
 sample app and its init config so the image contains:
 
   * LiteOS-A kernel with the QEMU virtio drivers (device/qemu/drivers: virtgpu,
-    virtinput, virtblock, virtrng), which register /dev/fb0 with mmap support,
+    virtinput, virtblock, virtrng, virtnet), which register /dev/fb0 with mmap support,
   * HDF core, which those drivers are written against,
   * init and a shell,
   * one user app, /bin/cybermode, that draws straight into /dev/fb0.
@@ -47,6 +47,7 @@ PRODUCT_CONFIG = {
                 {"component": "hdf_core", "features": []},
                 {"component": "drivers_peripheral_display", "features": []},
                 {"component": "drivers_peripheral_input", "features": []},
+                {"component": "drivers_peripheral_wlan", "features": []},
             ],
         },
         {"subsystem": "hiviewdfx", "components": [{"component": "hilog_lite", "features": []}]},
@@ -154,7 +155,7 @@ def patch_virtio_input():
 def main():
     with open(os.path.join(PRODUCT, "config.json"), "w") as f:
         json.dump(PRODUCT_CONFIG, f, indent=2)
-    print("product config: kernel + hdf_core + startup + hilog only")
+    print("product config: kernel + hdf_core + display/input/wlan + startup + hilog")
 
     shutil.copyfile(SRC_APP, os.path.join(PRODUCT, "apps/src/cybermode_fb.c"))
     with open(os.path.join(PRODUCT, "apps/BUILD.gn"), "w") as f:
