@@ -27,6 +27,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <mbedtls/platform_time.h>
+#include "cybermode_https.h"
 
 #define FB_PATH "/dev/fb0"
 #define WIDTH 960
@@ -92,6 +94,9 @@ static char g_filePreview[2048];
 static size_t g_filePreviewLen = 0;
 static int g_filePreviewError = 0;
 static volatile int g_netProbeStatus = 0;
+static volatile int g_webStatus = 0;
+static char g_webText[256] = "WAITING FOR HTTPS TEST";
+static pthread_mutex_t g_webMutex = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---------- drawing ---------- */
 
@@ -332,6 +337,18 @@ static time_t RtcNow(void)
         return 0;
     }
     return (time_t)v;
+}
+
+static mbedtls_time_t MbedtlsTimeNow(mbedtls_time_t *out)
+{
+    mbedtls_time_t now = (mbedtls_time_t)RtcNow();
+    if (now == 0) {
+        now = (mbedtls_time_t)time(NULL);
+    }
+    if (out != NULL) {
+        *out = now;
+    }
+    return now;
 }
 
 static const char *kWday[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
@@ -1001,24 +1018,80 @@ static void *NetworkProbeThread(void *arg)
     return NULL;
 }
 
+static void *HttpsFetchThread(void *arg)
+{
+    char fetched[sizeof(g_webText)];
+    int attempt;
+
+    (void)arg;
+    for (attempt = 0; attempt < 3; attempt++) {
+        if (CybermodeHttpsFetchText(fetched, sizeof(fetched)) == 0) {
+            pthread_mutex_lock(&g_webMutex);
+            snprintf(g_webText, sizeof(g_webText), "%s", fetched);
+            g_webStatus = 1;
+            pthread_mutex_unlock(&g_webMutex);
+            printf("cybermode: https fetch passed (CA+hostname+date)\n");
+            printf("cybermode: https text %s\n", g_webText);
+            return NULL;
+        }
+        sleep(1);
+    }
+    pthread_mutex_lock(&g_webMutex);
+    g_webStatus = -1;
+    pthread_mutex_unlock(&g_webMutex);
+    printf("cybermode: https fetch failed after retries\n");
+    return NULL;
+}
+
 static void DrawWebScreen(void)
 {
+    const char *p;
+    int y;
+    int webStatus;
+    char webText[sizeof(g_webText)];
+    pthread_mutex_lock(&g_webMutex);
+    webStatus = g_webStatus;
+    snprintf(webText, sizeof(webText), "%s", g_webText);
+    pthread_mutex_unlock(&g_webMutex);
     DrawAppHeader(4);
     FillRect(72, 158, WIDTH - 144, 46, C_PANEL);
     StrokeRect(72, 158, WIDTH - 144, 46, C_EDGE);
-    DrawText("CYBERMODE://HOME", 92, 174, 2, 3, C_TEXT);
+    DrawText("HTTPS://CYBERMODE.TEST/CYBERMODE-HTTPS", 92, 174, 2, 2, C_TEXT);
     FillRect(72, 226, WIDTH - 144, 170, C_PANEL);
     StrokeRect(72, 226, WIDTH - 144, 170, C_EDGE);
-    DrawText("CYBERMODE WEB STATUS", 100, 250, 3, 4, C_ACCENT);
-    DrawText("NO BROWSER ENGINE IN THIS BUILD", 100, 296, 2, 3, C_TEXT);
+    DrawText("HTTPS TEXT FETCHER", 100, 246, 3, 4, C_ACCENT);
     if (g_netProbeStatus > 0) {
-        DrawText("QEMU HOST TCP TEST PASSED", 100, 326, 2, 3, C_ACCENT);
+        DrawText("QEMU TCP PATH PASSED", 100, 280, 2, 3, C_TEXT);
     } else if (g_netProbeStatus < 0) {
-        DrawText("QEMU NETWORK TEST FAILED", 100, 326, 2, 3, C_WARN);
+        DrawText("QEMU TCP PATH FAILED", 100, 280, 2, 3, C_WARN);
     } else {
-        DrawText("TESTING QEMU NETWORK PATH...", 100, 326, 2, 3, C_TEXT);
+        DrawText("TESTING QEMU TCP PATH...", 100, 280, 2, 3, C_TEXT);
     }
-    DrawText("LOCAL APPS WORK OFFLINE: NOTES CALC FILES", 100, 356, 2, 2, C_MUTED);
+    if (webStatus > 0) {
+        DrawText("TLS CA HOSTNAME DATE VERIFIED", 100, 308, 2, 3, C_ACCENT);
+        DrawText("FETCHED PAGE TEXT:", 100, 334, 2, 3, C_TEXT);
+        p = webText;
+        y = 354;
+        while (*p != '\0' && y <= 378) {
+            char line[60];
+            int n = 0;
+            while (*p != '\0' && *p != '\n' && n < (int)sizeof(line) - 1) {
+                line[n++] = *p++;
+            }
+            if (*p == '\n') {
+                p++;
+            }
+            line[n] = '\0';
+            DrawText(line, 100, y, 2, 2, C_TEXT);
+            y += 20;
+        }
+    } else if (webStatus < 0) {
+        DrawText("HTTPS CERTIFICATE TEST FAILED", 100, 326, 2, 3, C_WARN);
+        DrawText("CHECK QEMU TLS TEST SERVER", 100, 354, 2, 3, C_MUTED);
+    } else {
+        DrawText("VERIFYING TLS CERTIFICATE...", 100, 326, 2, 3, C_TEXT);
+    }
+    DrawText("PLAIN TEXT ONLY - NO HTML ENGINE", 100, 382, 2, 2, C_MUTED);
 }
 
 static void DrawClockScreen(void)
@@ -1331,10 +1404,20 @@ int main(void)
 
     pthread_t th;
     pthread_t netTh;
+    pthread_t httpsTh;
     pthread_create(&th, NULL, InputThread, NULL);
+    if (mbedtls_platform_set_time(MbedtlsTimeNow) != 0) {
+        printf("cybermode: mbedTLS RTC clock setup failed\n");
+    } else {
+        printf("cybermode: mbedTLS RTC clock set to %lu\n", (unsigned long)RtcNow());
+    }
     if (pthread_create(&netTh, NULL, NetworkProbeThread, NULL) != 0) {
         g_netProbeStatus = -1;
         printf("cybermode: netprobe thread could not start\n");
+    }
+    if (pthread_create(&httpsTh, NULL, HttpsFetchThread, NULL) != 0) {
+        g_webStatus = -1;
+        printf("cybermode: https fetch thread could not start\n");
     }
 
     int tick = 0;

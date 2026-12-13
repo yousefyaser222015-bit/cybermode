@@ -1,0 +1,26 @@
+#ifndef CYBERMODE_TEST_CA_H
+#define CYBERMODE_TEST_CA_H
+
+/* Trust anchor used only by the deterministic QEMU CI HTTPS smoke test. */
+static const unsigned char CYBERMODE_TEST_CA_PEM[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIDHTCCAgWgAwIBAgICEAAwDQYJKoZIhvcNAQELBQAwHzEdMBsGA1UEAwwUQ3li\n"
+    "ZXJtb2RlIENJIFRlc3QgQ0EwHhcNMjAwMTAxMDAwMDAwWhcNNDAwMTAxMDAwMDAw\n"
+    "WjAfMR0wGwYDVQQDDBRDeWJlcm1vZGUgQ0kgVGVzdCBDQTCCASIwDQYJKoZIhvcN\n"
+    "AQEBBQADggEPADCCAQoCggEBAJ9+e4fZlTrivcpLQL5Xtm8ca3L1UBxElaoqn+SW\n"
+    "7/NJnwl03hYxLPGzR5T95fUk9l6h5ryI5la6upPZfCI2In+mjfpMfUZZkgFUF0oi\n"
+    "7to1vxlyYnddWF0m3v8kXuNqluVEy4Dex0VxN1J6nnFHgGe1tf4vKsf7M9+I/9zN\n"
+    "DnvFk2L6VQApi2f9P7JCtFg7dTsn2UJiHmITy53wQUr3IBliJY9QR1JsMck/GZvl\n"
+    "fCC5ugLDOs+nyPTGBQFUUfZh4D1erC+V7YHIR+b8Ib6xjRqbm/Mg2JVlzk8dr4eo\n"
+    "FpW7LCXlHbUYZhdrCoIRbUvNlxv5Ibe3qmGFW+0yAb170UUCAwEAAaNjMGEwDwYD\n"
+    "VR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFEW3E2y2molO\n"
+    "+/2VK7h4X1dBegmEMB8GA1UdIwQYMBaAFEW3E2y2molO+/2VK7h4X1dBegmEMA0G\n"
+    "CSqGSIb3DQEBCwUAA4IBAQA21rxl9tgdGx+wO6lUnn+304+eNIoayOVySNfIkcfI\n"
+    "lx8rMEvbiTxXiqa6Za7YmlYHL2iuLH5cH2sX+2cWza1kQdwyLs5vHwUHjYJ0SLBe\n"
+    "Zgagt4MX3PDTni3uUCGAnJluJ0etzC47zdzsYPCPqEJQjSByWVjWtTOEX8/yuDtB\n"
+    "PnHXH/6xwm4J/wR/VFbjofABQH6HTPYMKnbDwe+GIaVAW5bEoAtT6u1vskJudM03\n"
+    "vUyI8kRyya667sMPNae/doRNwdnhIsleatAqghRsElOyCfKwlOf1c/OEs8fYA7I+\n"
+    "loi1goeERoDmiV+oKBIVvEYTwSdn+0Y4gZDfW83wOSGV\n"
+    "-----END CERTIFICATE-----\n";
+
+#endif

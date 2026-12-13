@@ -48,7 +48,26 @@ for i in $(seq 1 20); do
     echo "QEMU host TCP test server failed to start"
     exit 1
   fi
-  if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 18080), timeout=1); s.close()' >/dev/null 2>&1; then
+  if python3 - "$HERE" <<'PY' >/dev/null 2>&1
+import pathlib, socket, ssl, sys
+here = pathlib.Path(sys.argv[1])
+with socket.create_connection(("127.0.0.1", 18080), timeout=1):
+    pass
+context = ssl.create_default_context(cafile=str(here / "test-fixtures/test-ca.pem"))
+with context.wrap_socket(socket.create_connection(("127.0.0.1", 18443), timeout=1),
+                         server_hostname="cybermode.test") as conn:
+    conn.settimeout(2)
+    conn.sendall(b"GET /cybermode-https HTTP/1.0\r\nHost: cybermode.test\r\nConnection: close\r\n\r\n")
+    chunks = []
+    while True:
+        chunk = conn.recv(1024)
+        if not chunk:
+            break
+        chunks.append(chunk)
+response = b"".join(chunks)
+assert response.startswith(b"HTTP/1.0 200") and b"CYBERMODE_HTTPS_OK" in response
+PY
+  then
     server_ready=1
     break
   fi
@@ -116,7 +135,21 @@ shot 06-files-preview.png
 act tap 0.846 0.356
 sleep 1
 
-# Open the offline web panel, then check the clock and system screens.
+# Wait for the guest to verify the HTTPS test certificate and fetch its text body.
+for i in $(seq 1 30); do
+  if grep -Fq 'cybermode: https fetch passed (CA+hostname+date)' "$LOG" || \
+     grep -Fq 'cybermode: https fetch failed after retries' "$LOG"; then
+    break
+  fi
+  sleep 1
+done
+grep -Fq 'cybermode: https fetch passed (CA+hostname+date)' "$LOG" || {
+  echo "QEMU HTTPS text fetch did not pass"
+  tail -120 "$LOG"
+  exit 1
+}
+
+# Open the verified HTTPS text view, then check the clock and system screens.
 act key esc
 act tap 0.500 0.620
 sleep 1
@@ -148,6 +181,8 @@ for marker in \
   'cybermode: files preview notes.txt bytes 5' \
   'cybermode: open WEB' \
   'cybermode: netprobe passed (QEMU host TCP)' \
+  'cybermode: https fetch passed (CA+hostname+date)' \
+  'cybermode: https text CYBERMODE_HTTPS_OK' \
   'cybermode: key opens CLOCK' \
   'cybermode: key opens SYSTEM'; do
   grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }

@@ -9,14 +9,14 @@ This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, b
 - Files view for `/storage/data`.
 - Africa/Cairo Clock with UTC comparison.
 - System information page.
-- Offline Web start page.
+- Fixed HTTPS plain-text test viewer with CA, hostname, and certificate-date checks.
 
 ## Browser limitation
 
-The small-system product does not include a network device/configuration or a web rendering engine. The Web app is an offline information page; it does not load Internet sites. A general browser requires a network stack/device configuration and a renderer, which are outside this build.
+The Web app fetches one fixed HTTPS test response from the QEMU host gateway and displays plain text. It trusts only the CI test CA bundled with the app and is not a general browser: there is no URL entry, DNS lookup, HTML renderer, or public CA store, and public Internet access has not been tested.
 
 ## Verification
 
-The GitHub Actions workflow boots the image in QEMU ARM and exercises the pointer, app launcher, Calculator (`7 + 2 = 9`), Notes persistence (`HELLO`), Files, Clock, and System screens. The workflow uploads the image, serial log, and eight screenshots only after the interaction and screenshot checks pass.
+The GitHub Actions workflow boots the image in QEMU ARM and exercises the pointer, app launcher, Calculator (`7 + 2 = 9`), Notes persistence (`HELLO`), Files, Clock, System, the guest TCP probe, and verified HTTPS text fetch. It captures nine 960×480 screenshots and refreshes image checksums after the guest writes its test data.
 
 This remains a single-process, full-screen desktop without overlapping windows or a compositor. It is designed for QEMU ARM emulation; physical ARM hardware and phone performance have not been benchmarked.

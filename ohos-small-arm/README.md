@@ -9,21 +9,21 @@ Cybermode is a very small OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vir
 - **Files** — lists files and folders in `/storage/data`; regular files have a read-only text preview (up to 2 KB).
 - **Clock** — shows Africa/Cairo local time and UTC, including the configured Egyptian daylight-saving rule.
 - **System** — shows the OpenHarmony version, ARM board, framebuffer, and build details.
-- **Web** — shows the result of a QEMU guest-to-host TCP smoke test; it does not render web pages.
+- **Web** — fetches and displays a fixed plain-text HTTPS test page in QEMU after validating its test CA, hostname, and certificate dates.
 
 The desktop is intentionally single-process and full-screen. It has an app launcher, pointer input, a taskbar-style footer, and Back/Esc navigation, but it does not have overlapping windows or a general-purpose browser engine.
 
 ## Browser and connectivity status
 
-The product includes OpenHarmony's `drivers_peripheral_wlan` component and a QEMU `virtio-net-device` attached to user-mode networking. At boot, Cybermode makes an HTTP request from the guest to a deterministic local test server at QEMU's host gateway (`10.0.2.2:18080`). The automated test requires the guest to receive the `CYBERMODE_NET_OK` response, which validates the virtual network path to the host. It does not establish public Internet, DNS, or HTTPS access.
+The product includes OpenHarmony's `drivers_peripheral_wlan` component and a QEMU `virtio-net-device` attached to user-mode networking. At boot, Cybermode checks TCP to a deterministic local endpoint at QEMU's host gateway (`10.0.2.2:18080`), then fetches a fixed HTTPS text response from `10.0.2.2:18443`. The HTTPS request uses SNI and hostname verification for `cybermode.test`, trusts only a CI test CA bundled with the app, and checks certificate validity dates against QEMU's RTC. This proves the guest's TLS path to that local test server; it does not establish public Internet or DNS access.
 
-The **Web** tile remains a status panel, not a browser. There is no URL entry, HTML renderer, or TLS certificate validation in this build. Those are required before describing Cybermode as an Internet browser.
+The **Web** tile is a limited plain-text HTTPS viewer, not a general browser: it fetches one fixed test URL, has no URL entry, DNS lookup, HTML renderer, or production CA store, and cannot browse arbitrary public sites. The test certificate and server key in `test-fixtures/` are for CI only.
 
 ## Build and verification
 
 GitHub Actions workflow: [`.github/workflows/ohos-small-arm.yml`](../.github/workflows/ohos-small-arm.yml). It builds the `qemu_small_system_demo` product from `OpenHarmony-5.0.3-Release`, restores the existing `ccache` and prebuilts cache, builds the ARM kernel/app and disk image, then boots it with QEMU.
 
-The QEMU test drives mouse clicks and keys through QMP and checks that the desktop and app screens render, Calculator produces `9` for `7 + 2`, `HELLO` is saved and opened in the Files preview, and the guest TCP smoke test succeeds. It captures nine 960×480 screenshots and fails if the app did not boot, an expected interaction or network marker is missing, or the screenshots are missing/blank. `SHA256SUMS` is refreshed after QEMU because the guest writes to the MMC image during testing.
+The QEMU test drives mouse clicks and keys through QMP and checks that the desktop and app screens render, Calculator produces `9` for `7 + 2`, `HELLO` is saved and opened in the Files preview, the guest TCP probe succeeds, and the HTTPS response is fetched with CA, hostname, and date verification. It captures nine 960×480 screenshots and fails if an expected interaction or network marker is missing, or if the screenshots are missing/blank. `SHA256SUMS` is refreshed after QEMU because the guest writes to the MMC image during testing.
 
 To run the test in the workflow artifact environment, the command is:
 
