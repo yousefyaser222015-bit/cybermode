@@ -3,7 +3,10 @@
 
 #include <stddef.h>
 
-/* Fetches the fixed QEMU CI HTTPS test page and returns its plain-text body. */
+/* Deterministic local CI fixture, used to validate the app's TLS path. */
 int CybermodeHttpsFetchText(char *out, size_t out_capacity);
+
+/* One public Let's Encrypt test page; route is 1 for QEMU DNS or 2 for IP fallback. */
+int CybermodeHttpsFetchPublicText(char *out, size_t out_capacity, int *route);
 
 #endif

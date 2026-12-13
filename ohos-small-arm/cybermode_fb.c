@@ -94,8 +94,10 @@ static char g_filePreview[2048];
 static size_t g_filePreviewLen = 0;
 static int g_filePreviewError = 0;
 static volatile int g_netProbeStatus = 0;
+static volatile int g_localHttpsStatus = 0;
 static volatile int g_webStatus = 0;
-static char g_webText[256] = "WAITING FOR HTTPS TEST";
+static volatile int g_publicRoute = 0;
+static char g_webText[256] = "WAITING FOR PUBLIC HTTPS TEST";
 static pthread_mutex_t g_webMutex = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---------- drawing ---------- */
@@ -1020,9 +1022,11 @@ static void *NetworkProbeThread(void *arg)
 
 static void *HttpsFetchThread(void *arg)
 {
-    char fetched[sizeof(g_webText)];
+    char localFetched[sizeof(g_webText)];
+    char publicFetched[sizeof(g_webText)];
     int attempt;
     int wait;
+    int localPassed = 0;
 
     (void)arg;
     for (wait = 0; wait < 65 && g_netProbeStatus == 0; wait++) {
@@ -1030,19 +1034,44 @@ static void *HttpsFetchThread(void *arg)
     }
     if (g_netProbeStatus <= 0) {
         pthread_mutex_lock(&g_webMutex);
+        g_localHttpsStatus = -1;
         g_webStatus = -1;
         pthread_mutex_unlock(&g_webMutex);
         printf("cybermode: https fetch failed after retries\n");
+        printf("cybermode: public HTTPS failed before network readiness\n");
         return NULL;
     }
     for (attempt = 0; attempt < 3; attempt++) {
-        if (CybermodeHttpsFetchText(fetched, sizeof(fetched)) == 0) {
+        if (CybermodeHttpsFetchText(localFetched, sizeof(localFetched)) == 0) {
             pthread_mutex_lock(&g_webMutex);
-            snprintf(g_webText, sizeof(g_webText), "%s", fetched);
-            g_webStatus = 1;
+            g_localHttpsStatus = 1;
             pthread_mutex_unlock(&g_webMutex);
             printf("cybermode: https fetch passed (CA+hostname+date)\n");
-            printf("cybermode: https text %s\n", g_webText);
+            printf("cybermode: https text %s\n", localFetched);
+            localPassed = 1;
+            break;
+        }
+        sleep(1);
+    }
+    if (!localPassed) {
+        pthread_mutex_lock(&g_webMutex);
+        g_localHttpsStatus = -1;
+        pthread_mutex_unlock(&g_webMutex);
+        printf("cybermode: https fetch failed after retries\n");
+    }
+
+    for (attempt = 0; attempt < 3; attempt++) {
+        int route = 0;
+        if (CybermodeHttpsFetchPublicText(publicFetched, sizeof(publicFetched), &route) == 0) {
+            pthread_mutex_lock(&g_webMutex);
+            snprintf(g_webText, sizeof(g_webText), "%s", publicFetched);
+            g_publicRoute = route;
+            g_webStatus = 1;
+            pthread_mutex_unlock(&g_webMutex);
+            printf("cybermode: public HTTPS passed (CA+hostname+date)\n");
+            printf("cybermode: public HTTPS route %s\n",
+                   route == 1 ? "QEMU DNS" : "runner-resolved IP fallback");
+            printf("cybermode: public HTTPS text %s\n", publicFetched);
             return NULL;
         }
         sleep(1);
@@ -1050,7 +1079,7 @@ static void *HttpsFetchThread(void *arg)
     pthread_mutex_lock(&g_webMutex);
     g_webStatus = -1;
     pthread_mutex_unlock(&g_webMutex);
-    printf("cybermode: https fetch failed after retries\n");
+    printf("cybermode: public HTTPS failed after retries\n");
     return NULL;
 }
 
@@ -1059,34 +1088,49 @@ static void DrawWebScreen(void)
     const char *p;
     int y;
     int webStatus;
+    int localStatus;
+    int publicRoute;
     char webText[sizeof(g_webText)];
     pthread_mutex_lock(&g_webMutex);
     webStatus = g_webStatus;
+    localStatus = g_localHttpsStatus;
+    publicRoute = g_publicRoute;
     snprintf(webText, sizeof(webText), "%s", g_webText);
     pthread_mutex_unlock(&g_webMutex);
     DrawAppHeader(4);
     FillRect(72, 158, WIDTH - 144, 46, C_PANEL);
     StrokeRect(72, 158, WIDTH - 144, 46, C_EDGE);
-    DrawText("HTTPS://CYBERMODE.TEST/CYBERMODE-HTTPS", 92, 174, 2, 2, C_TEXT);
+    DrawText("HTTPS://VALID.X1.TEST-CERTS.LETSENCRYPT.ORG/", 92, 174, 2, 2, C_TEXT);
     FillRect(72, 226, WIDTH - 144, 170, C_PANEL);
     StrokeRect(72, 226, WIDTH - 144, 170, C_EDGE);
-    DrawText("HTTPS TEXT FETCHER", 100, 246, 3, 4, C_ACCENT);
+    DrawText("PUBLIC HTTPS TEXT PROBE", 100, 242, 3, 4, C_ACCENT);
     if (g_netProbeStatus > 0) {
-        DrawText("QEMU TCP PATH PASSED", 100, 280, 2, 3, C_TEXT);
+        DrawText("QEMU TCP PATH: PASSED", 100, 270, 2, 3, C_TEXT);
     } else if (g_netProbeStatus < 0) {
-        DrawText("QEMU TCP PATH FAILED", 100, 280, 2, 3, C_WARN);
+        DrawText("QEMU TCP PATH: FAILED", 100, 270, 2, 3, C_WARN);
     } else {
-        DrawText("TESTING QEMU TCP PATH...", 100, 280, 2, 3, C_TEXT);
+        DrawText("TESTING QEMU TCP PATH...", 100, 270, 2, 3, C_TEXT);
+    }
+    if (localStatus > 0) {
+        DrawText("LOCAL TLS FIXTURE: PASSED", 100, 294, 2, 3, C_MUTED);
+    } else if (localStatus < 0) {
+        DrawText("LOCAL TLS FIXTURE: FAILED", 100, 294, 2, 3, C_WARN);
+    } else {
+        DrawText("LOCAL TLS FIXTURE: PENDING", 100, 294, 2, 3, C_MUTED);
     }
     if (webStatus > 0) {
-        DrawText("TLS CA HOSTNAME DATE VERIFIED", 100, 308, 2, 3, C_ACCENT);
-        DrawText("FETCHED PAGE TEXT:", 100, 334, 2, 3, C_TEXT);
+        if (publicRoute == 1) {
+            DrawText("PUBLIC DNS + CA HOST DATE: PASSED", 100, 318, 2, 2, C_ACCENT);
+        } else {
+            DrawText("PUBLIC IP + CA HOST DATE: PASSED", 100, 318, 2, 2, C_ACCENT);
+        }
+        DrawText("RAW PAGE TEXT:", 100, 340, 2, 3, C_TEXT);
         p = webText;
-        y = 354;
-        while (*p != '\0' && y <= 378) {
+        y = 360;
+        while (*p != '\0' && y <= 390) {
             char line[60];
             int n = 0;
-            while (*p != '\0' && *p != '\n' && n < (int)sizeof(line) - 1) {
+            while (*p != '\0' && *p != '\n' && n < 58) {
                 line[n++] = *p++;
             }
             if (*p == '\n') {
@@ -1097,12 +1141,12 @@ static void DrawWebScreen(void)
             y += 20;
         }
     } else if (webStatus < 0) {
-        DrawText("HTTPS CERTIFICATE TEST FAILED", 100, 326, 2, 3, C_WARN);
-        DrawText("CHECK QEMU TLS TEST SERVER", 100, 354, 2, 3, C_MUTED);
+        DrawText("PUBLIC HTTPS TEST FAILED", 100, 322, 2, 3, C_WARN);
+        DrawText("CHECK QEMU DNS OR OUTBOUND TCP", 100, 350, 2, 3, C_MUTED);
     } else {
-        DrawText("VERIFYING TLS CERTIFICATE...", 100, 326, 2, 3, C_TEXT);
+        DrawText("VERIFYING PUBLIC DNS/TLS...", 100, 322, 2, 3, C_TEXT);
     }
-    DrawText("PLAIN TEXT ONLY - NO HTML ENGINE", 100, 382, 2, 2, C_MUTED);
+    DrawText("RAW TEXT ONLY - NO HTML ENGINE", 100, 412, 2, 2, C_MUTED);
 }
 
 static void DrawClockScreen(void)

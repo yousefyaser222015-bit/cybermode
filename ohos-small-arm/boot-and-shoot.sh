@@ -98,7 +98,21 @@ fi
 grep -q 'cybermode: /dev/fb0 mapped' "$LOG"
 shot() {
   local name=$1
-  python3 "$HERE/vnccap.py" 127.0.0.1 5920 "$OUT/$name"
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    python3 "$HERE/vnccap.py" 127.0.0.1 5920 "$OUT/$name"
+    if python3 - "$OUT/$name" <<'PY' >/dev/null 2>&1
+from PIL import Image
+import sys
+image = Image.open(sys.argv[1]).convert("RGB")
+raise SystemExit(0 if len(image.getcolors(960 * 480) or []) >= 6 else 1)
+PY
+    then
+      return
+    fi
+    sleep 0.2
+  done
+  echo "screenshot still appears partial after retries: $name" >&2
   test -s "$OUT/$name"
 }
 act() { python3 "$HERE/qmp_input.py" "$@"; }
@@ -120,7 +134,7 @@ shot 03-calculator-result.png
 act key esc
 act key 1
 act type HELLO
-sleep 1
+sleep 3
 shot 04-notes.png
 act key esc
 act tap 0.790 0.340
@@ -135,17 +149,37 @@ shot 06-files-preview.png
 act tap 0.846 0.356
 sleep 1
 
-# Wait for the TCP probe to bring up QEMU networking, then for verified HTTPS text.
-for i in $(seq 1 75); do
+# Wait for the local fixture and the independent public HTTPS test to finish.
+local_done=0
+public_done=0
+for i in $(seq 1 180); do
   if grep -Fq 'cybermode: https fetch passed (CA+hostname+date)' "$LOG" || \
      grep -Fq 'cybermode: https fetch failed after retries' "$LOG"; then
+    local_done=1
+  fi
+  if grep -Fq 'cybermode: public HTTPS passed (CA+hostname+date)' "$LOG" || \
+     grep -Fq 'cybermode: public HTTPS failed after retries' "$LOG"; then
+    public_done=1
+  fi
+  if [[ "$local_done" == 1 && "$public_done" == 1 ]]; then
     break
   fi
+  if (( i % 30 == 0 )); then echo "waiting for HTTPS tests: ${i}s"; fi
   sleep 1
 done
 grep -Fq 'cybermode: https fetch passed (CA+hostname+date)' "$LOG" || {
-  echo "QEMU HTTPS text fetch did not pass"
+  echo "QEMU local HTTPS fixture did not pass"
   tail -120 "$LOG"
+  exit 1
+}
+grep -Fq 'cybermode: public HTTPS passed (CA+hostname+date)' "$LOG" || {
+  echo "QEMU public HTTPS page did not pass"
+  tail -160 "$LOG"
+  exit 1
+}
+grep -Fq 'cybermode: public HTTPS text # valid.x1.test-certs.letsencrypt.org' "$LOG" || {
+  echo "QEMU did not fetch the expected public page body"
+  tail -160 "$LOG"
   exit 1
 }
 
@@ -183,6 +217,8 @@ for marker in \
   'cybermode: netprobe passed (QEMU host TCP)' \
   'cybermode: https fetch passed (CA+hostname+date)' \
   'cybermode: https text CYBERMODE_HTTPS_OK' \
+  'cybermode: public HTTPS passed (CA+hostname+date)' \
+  'cybermode: public HTTPS text # valid.x1.test-certs.letsencrypt.org' \
   'cybermode: key opens CLOCK' \
   'cybermode: key opens SYSTEM'; do
   grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }

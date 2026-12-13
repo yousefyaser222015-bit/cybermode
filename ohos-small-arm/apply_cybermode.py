@@ -13,8 +13,10 @@ sample app and its init config so the image contains:
 No samgr, no window manager, no lite-graphic, no distributed softbus.
 """
 import json
+import ipaddress
 import os
 import shutil
+import socket
 
 PRODUCT = "vendor/ohemu/qemu_small_system_demo"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +24,8 @@ SRC_APP = os.path.join(HERE, "cybermode_fb.c")
 SRC_HTTPS_APP = os.path.join(HERE, "cybermode_https.c")
 SRC_HTTPS_H = os.path.join(HERE, "cybermode_https.h")
 SRC_TEST_CA_H = os.path.join(HERE, "cybermode_test_ca.h")
+SRC_PUBLIC_CA_PEM = os.path.join(HERE, "test-fixtures/isrg-root-x1.pem")
+PUBLIC_TEST_HOST = "valid.x1.test-certs.letsencrypt.org"
 SRC_VIRTINPUT = os.path.join(HERE, "virtinput.c")
 SRC_CYBERINPUT = os.path.join(HERE, "cyberinput.c")
 VIRTIO_DIR = "device/qemu/drivers/virtio"
@@ -174,8 +178,52 @@ def enable_mbedtls_date_verification():
     print("mbedTLS: X.509 validity dates enabled; Cybermode supplies the QEMU RTC clock")
 
 
+def write_public_https_test_headers():
+    """Embed only the public test root and runner-resolved IP fallbacks."""
+    raw_ips = os.environ.get("CYBERMODE_PUBLIC_TEST_IPV4S", "").strip()
+    candidates = [item.strip() for item in raw_ips.split(",") if item.strip()]
+    if not candidates:
+        try:
+            candidates = [item[4][0] for item in socket.getaddrinfo(
+                PUBLIC_TEST_HOST, 443, socket.AF_INET, socket.SOCK_STREAM)]
+        except OSError as exc:
+            raise SystemExit(f"could not resolve public HTTPS test host: {exc}")
+
+    ips = []
+    for candidate in candidates:
+        try:
+            value = str(ipaddress.IPv4Address(candidate))
+        except ipaddress.AddressValueError as exc:
+            raise SystemExit(f"invalid public HTTPS fallback IPv4 address {candidate!r}: {exc}")
+        if value not in ips:
+            ips.append(value)
+    if not ips:
+        raise SystemExit("public HTTPS test host resolved to no IPv4 addresses")
+    ips = ips[:4]
+
+    app_src = os.path.join(PRODUCT, "apps/src")
+    with open(SRC_PUBLIC_CA_PEM, encoding="ascii") as source:
+        pem_lines = source.read().strip().splitlines()
+    ca_header = os.path.join(app_src, "cybermode_public_ca.h")
+    with open(ca_header, "w", encoding="ascii") as target:
+        target.write("#ifndef CYBERMODE_PUBLIC_CA_H\n#define CYBERMODE_PUBLIC_CA_H\n\n")
+        target.write("/* Official ISRG Root X1; used only by the fixed public HTTPS smoke test. */\n")
+        target.write("static const unsigned char CYBERMODE_PUBLIC_CA_PEM[] =\n")
+        for line in pem_lines:
+            target.write(f'    "{line}\\n"\n')
+        target.write("    ;\n\n#endif\n")
+
+    target_header = os.path.join(app_src, "cybermode_public_target.h")
+    with open(target_header, "w", encoding="ascii") as target:
+        target.write("#ifndef CYBERMODE_PUBLIC_TARGET_H\n#define CYBERMODE_PUBLIC_TARGET_H\n\n")
+        target.write(f'#define CYBERMODE_PUBLIC_TEST_FALLBACK_IPS "{",".join(ips)}"\n\n')
+        target.write("#endif\n")
+    print(f"public HTTPS smoke target: {PUBLIC_TEST_HOST}; IPv4 fallbacks: {','.join(ips)}")
+
+
 def main():
     enable_mbedtls_date_verification()
+    write_public_https_test_headers()
     with open(os.path.join(PRODUCT, "config.json"), "w") as f:
         json.dump(PRODUCT_CONFIG, f, indent=2)
     print("product config: kernel + hdf_core + display/input/wlan + startup + hilog")
@@ -186,7 +234,7 @@ def main():
     shutil.copyfile(SRC_TEST_CA_H, os.path.join(PRODUCT, "apps/src/cybermode_test_ca.h"))
     with open(os.path.join(PRODUCT, "apps/BUILD.gn"), "w") as f:
         f.write(APPS_BUILD_GN)
-    print("app: framebuffer desktop + verified mbedTLS HTTPS text fetch as /bin/cybermode")
+    print("app: framebuffer desktop + local/public verified HTTPS text probes as /bin/cybermode")
 
     with open(os.path.join(PRODUCT, "init_configs/init_liteos_a_arm_virt.cfg"), "w") as f:
         json.dump(INIT_CFG, f, indent=2)

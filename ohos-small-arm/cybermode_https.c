@@ -1,10 +1,12 @@
 /*
- * Tiny HTTPS text-fetch smoke client for Cybermode's QEMU CI test.
- * It connects only to QEMU's host gateway and trusts only the bundled test CA.
- * This is not a general browser or a production trust store.
+ * Small HTTPS smoke clients for Cybermode's QEMU test image.
+ * One path targets the local CI fixture; the other fetches one public
+ * Let's Encrypt test page. Neither is a general browser or a system CA store.
  */
 #include "cybermode_https.h"
 #include "cybermode_test_ca.h"
+#include "cybermode_public_ca.h"
+#include "cybermode_public_target.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -21,10 +23,15 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#define TEST_HOST "cybermode.test"
-#define TEST_PORT 18443
-#define TEST_ADDR "10.0.2.2"
-#define MAX_HTTP_RESPONSE 2048
+#define LOCAL_TEST_HOST "cybermode.test"
+#define LOCAL_TEST_PORT 18443
+#define LOCAL_TEST_ADDR "10.0.2.2"
+#define PUBLIC_TEST_HOST "valid.x1.test-certs.letsencrypt.org"
+#define PUBLIC_TEST_PORT 443
+#define QEMU_DNS_ADDR "10.0.2.3"
+#define MAX_HTTP_RESPONSE 4096
+#define MAX_HTTP_REQUEST 384
+#define MAX_DNS_PACKET 2048
 
 static int SocketSend(void *ctx, const unsigned char *buf, size_t len)
 {
@@ -55,7 +62,155 @@ static int SocketRecv(void *ctx, unsigned char *buf, size_t len)
     return MBEDTLS_ERR_NET_RECV_FAILED;
 }
 
-static int ExtractText(const char *response, size_t used, char *out, size_t out_capacity)
+static uint16_t ReadU16(const unsigned char *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static void WriteU16(unsigned char *p, uint16_t value)
+{
+    p[0] = (unsigned char)(value >> 8);
+    p[1] = (unsigned char)(value & 0xff);
+}
+
+/* Advance over an ordinary DNS name or a compressed-name pointer. */
+static int SkipDnsName(const unsigned char *packet, size_t packet_len, size_t *offset)
+{
+    size_t pos = *offset;
+
+    while (pos < packet_len) {
+        unsigned char label_len = packet[pos++];
+        if (label_len == 0) {
+            *offset = pos;
+            return 0;
+        }
+        if ((label_len & 0xc0) == 0xc0) {
+            if (pos >= packet_len) {
+                return -1;
+            }
+            *offset = pos + 1;
+            return 0;
+        }
+        if ((label_len & 0xc0) != 0 || label_len > 63 ||
+            pos + label_len > packet_len) {
+            return -1;
+        }
+        pos += label_len;
+    }
+    return -1;
+}
+
+/* Resolve one A record through QEMU user networking's DNS service. */
+static int ResolveIpv4ViaQemuDns(const char *host, uint32_t *address)
+{
+    unsigned char query[512];
+    unsigned char response[MAX_DNS_PACKET];
+    struct sockaddr_in dns;
+    struct timeval timeout = {4, 0};
+    size_t query_len = 12;
+    size_t pos;
+    uint16_t question_count;
+    uint16_t answer_count;
+    ssize_t received;
+    int fd;
+    const char *label;
+
+    if (host == NULL || address == NULL) {
+        return -1;
+    }
+    memset(query, 0, sizeof(query));
+    WriteU16(query, 0x434d);
+    query[2] = 0x01; /* recursion desired */
+    WriteU16(query + 4, 1); /* one question */
+
+    label = host;
+    while (*label != '\0') {
+        const char *dot = strchr(label, '.');
+        size_t label_len = dot != NULL ? (size_t)(dot - label) : strlen(label);
+        if (label_len == 0 || label_len > 63 || query_len + label_len + 6 >= sizeof(query)) {
+            return -1;
+        }
+        query[query_len++] = (unsigned char)label_len;
+        memcpy(query + query_len, label, label_len);
+        query_len += label_len;
+        if (dot == NULL) {
+            break;
+        }
+        label = dot + 1;
+    }
+    query[query_len++] = 0;
+    WriteU16(query + query_len, 1); /* A */
+    query_len += 2;
+    WriteU16(query + query_len, 1); /* IN */
+    query_len += 2;
+
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    memset(&dns, 0, sizeof(dns));
+    dns.sin_family = AF_INET;
+    dns.sin_port = htons(53);
+    dns.sin_addr.s_addr = inet_addr(QEMU_DNS_ADDR);
+    if (sendto(fd, query, query_len, 0, (struct sockaddr *)&dns, sizeof(dns)) !=
+        (ssize_t)query_len) {
+        close(fd);
+        return -1;
+    }
+    received = recvfrom(fd, response, sizeof(response), 0, NULL, NULL);
+    close(fd);
+    if (received < 12 || ReadU16(response) != 0x434d ||
+        (response[2] & 0x80) == 0 || (response[3] & 0x0f) != 0 ||
+        (response[3] & 0x02) != 0) {
+        return -1;
+    }
+
+    question_count = ReadU16(response + 4);
+    answer_count = ReadU16(response + 6);
+    pos = 12;
+    while (question_count-- > 0) {
+        if (SkipDnsName(response, (size_t)received, &pos) != 0 || pos + 4 > (size_t)received) {
+            return -1;
+        }
+        pos += 4;
+    }
+    while (answer_count-- > 0) {
+        uint16_t type;
+        uint16_t klass;
+        uint16_t data_len;
+        if (SkipDnsName(response, (size_t)received, &pos) != 0 || pos + 10 > (size_t)received) {
+            return -1;
+        }
+        type = ReadU16(response + pos);
+        klass = ReadU16(response + pos + 2);
+        data_len = ReadU16(response + pos + 8);
+        pos += 10;
+        if (pos + data_len > (size_t)received) {
+            return -1;
+        }
+        if (type == 1 && klass == 1 && data_len == 4) {
+            memcpy(address, response + pos, 4);
+            return *address != INADDR_ANY && *address != INADDR_NONE ? 0 : -1;
+        }
+        pos += data_len;
+    }
+    return -1;
+}
+
+static void FormatIpv4(uint32_t address, char *out, size_t out_capacity)
+{
+    uint32_t host_order = ntohl(address);
+    (void)snprintf(out, out_capacity, "%u.%u.%u.%u",
+                   (unsigned)((host_order >> 24) & 0xff),
+                   (unsigned)((host_order >> 16) & 0xff),
+                   (unsigned)((host_order >> 8) & 0xff),
+                   (unsigned)(host_order & 0xff));
+}
+
+static int ExtractText(const char *response, size_t used, const char *expected_text,
+                       char *out, size_t out_capacity)
 {
     const char *split = strstr(response, "\r\n\r\n");
     const char *body;
@@ -75,25 +230,26 @@ static int ExtractText(const char *response, size_t used, char *out, size_t out_
     }
     memcpy(out, body, body_len);
     out[body_len] = '\0';
-    return strstr(out, "CYBERMODE_HTTPS_OK") != NULL;
+    return strstr(out, expected_text) != NULL;
 }
 
-int CybermodeHttpsFetchText(char *out, size_t out_capacity)
+static int HttpsFetchAtAddress(const char *host, uint16_t port, uint32_t address,
+                               const char *path, const unsigned char *ca_pem, size_t ca_size,
+                               const char *expected_text, char *out, size_t out_capacity,
+                               int *failure_stage)
 {
-    static const unsigned char request[] =
-        "GET /cybermode-https HTTP/1.0\r\n"
-        "Host: " TEST_HOST "\r\n"
-        "Connection: close\r\n\r\n";
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context drbg;
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     mbedtls_x509_crt ca;
     struct sockaddr_in addr;
-    struct timeval timeout = {3, 0};
+    struct timeval timeout = {4, 0};
     unsigned char response[MAX_HTTP_RESPONSE];
+    char request[MAX_HTTP_REQUEST];
     size_t response_used = 0;
     size_t sent = 0;
+    int request_len;
     int fd = -1;
     int ret = -1;
     int stage = 1;
@@ -101,7 +257,11 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
     int io_attempts = 0;
     uint32_t verify_flags;
 
-    if (out == NULL || out_capacity < 2) {
+    if (out == NULL || out_capacity < 2 || host == NULL || path == NULL ||
+        expected_text == NULL || ca_pem == NULL) {
+        if (failure_stage != NULL) {
+            *failure_stage = stage;
+        }
         return -1;
     }
     out[0] = '\0';
@@ -112,13 +272,13 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
     mbedtls_ssl_init(&ssl);
     mbedtls_x509_crt_init(&ca);
 
-    ret = mbedtls_x509_crt_parse(&ca, CYBERMODE_TEST_CA_PEM, sizeof(CYBERMODE_TEST_CA_PEM));
+    ret = mbedtls_x509_crt_parse(&ca, ca_pem, ca_size);
     if (ret != 0) {
         stage = 1;
         goto cleanup;
     }
     ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
-                                (const unsigned char *)"cybermode-https", 15);
+                                (const unsigned char *)host, strlen(host));
     if (ret != 0) {
         stage = 2;
         goto cleanup;
@@ -139,9 +299,17 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
         stage = 4;
         goto cleanup;
     }
-    ret = mbedtls_ssl_set_hostname(&ssl, TEST_HOST);
+    ret = mbedtls_ssl_set_hostname(&ssl, host);
     if (ret != 0) {
         stage = 5;
+        goto cleanup;
+    }
+    request_len = snprintf(request, sizeof(request),
+                           "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
+                           path, host);
+    if (request_len < 0 || (size_t)request_len >= sizeof(request)) {
+        ret = -1;
+        stage = 6;
         goto cleanup;
     }
 
@@ -155,8 +323,8 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(TEST_PORT);
-    addr.sin_addr.s_addr = inet_addr(TEST_ADDR);
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = address;
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         ret = -errno;
         stage = 7;
@@ -165,7 +333,7 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
     mbedtls_ssl_set_bio(&ssl, &fd, SocketSend, SocketRecv, NULL);
 
     stage = 8;
-    for (attempt = 0; attempt < 8; attempt++) {
+    for (attempt = 0; attempt < 12; attempt++) {
         ret = mbedtls_ssl_handshake(&ssl);
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
             break;
@@ -182,28 +350,30 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
     }
 
     stage = 10;
-    while (sent < sizeof(request) - 1) {
-        ret = mbedtls_ssl_write(&ssl, request + sent, sizeof(request) - 1 - sent);
+    while (sent < (size_t)request_len) {
+        ret = mbedtls_ssl_write(&ssl, (const unsigned char *)request + sent,
+                                (size_t)request_len - sent);
         if (ret > 0) {
             sent += (size_t)ret;
             io_attempts = 0;
             continue;
         }
         if ((ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) &&
-            ++io_attempts <= 8) {
+            ++io_attempts <= 12) {
             continue;
         }
         goto cleanup;
     }
 
     stage = 11;
-    for (attempt = 0; attempt < 8 && response_used < sizeof(response) - 1; attempt++) {
+    for (attempt = 0; attempt < 16 && response_used < sizeof(response) - 1; attempt++) {
         ret = mbedtls_ssl_read(&ssl, response + response_used,
                                sizeof(response) - 1 - response_used);
         if (ret > 0) {
             response_used += (size_t)ret;
             response[response_used] = '\0';
-            if (ExtractText((const char *)response, response_used, out, out_capacity)) {
+            if (ExtractText((const char *)response, response_used, expected_text,
+                            out, out_capacity)) {
                 ret = 0;
                 stage = 0;
                 break;
@@ -223,9 +393,6 @@ int CybermodeHttpsFetchText(char *out, size_t out_capacity)
     }
 
 cleanup:
-    if (stage != 0) {
-        printf("cybermode: https fetch failed stage=%d code=%d\n", stage, ret);
-    }
     if (fd >= 0) {
         close(fd);
     }
@@ -234,5 +401,91 @@ cleanup:
     mbedtls_x509_crt_free(&ca);
     mbedtls_ctr_drbg_free(&drbg);
     mbedtls_entropy_free(&entropy);
-    return stage == 0 ? 0 : -1;
+    if (failure_stage != NULL) {
+        *failure_stage = stage;
+    }
+    if (stage != 0) {
+        printf("cybermode: HTTPS request failed host=%s stage=%d code=%d\n", host, stage, ret);
+        return -1;
+    }
+    return 0;
+}
+
+int CybermodeHttpsFetchText(char *out, size_t out_capacity)
+{
+    int stage = 0;
+    int result = HttpsFetchAtAddress(LOCAL_TEST_HOST, LOCAL_TEST_PORT,
+                                     inet_addr(LOCAL_TEST_ADDR), "/cybermode-https",
+                                     CYBERMODE_TEST_CA_PEM, sizeof(CYBERMODE_TEST_CA_PEM),
+                                     "CYBERMODE_HTTPS_OK", out, out_capacity, &stage);
+    if (result != 0) {
+        printf("cybermode: local HTTPS fixture failed stage=%d\n", stage);
+    }
+    return result;
+}
+
+int CybermodeHttpsFetchPublicText(char *out, size_t out_capacity, int *route)
+{
+    uint32_t address = 0;
+    int stage = 0;
+    int result;
+    char ip_text[16];
+
+    if (route != NULL) {
+        *route = 0;
+    }
+    if (ResolveIpv4ViaQemuDns(PUBLIC_TEST_HOST, &address) == 0) {
+        FormatIpv4(address, ip_text, sizeof(ip_text));
+        printf("cybermode: public DNS passed (QEMU DNS %s) ip=%s\n", QEMU_DNS_ADDR, ip_text);
+        result = HttpsFetchAtAddress(PUBLIC_TEST_HOST, PUBLIC_TEST_PORT, address, "/",
+                                     CYBERMODE_PUBLIC_CA_PEM, sizeof(CYBERMODE_PUBLIC_CA_PEM),
+                                     PUBLIC_TEST_HOST, out, out_capacity, &stage);
+        if (result == 0) {
+            if (route != NULL) {
+                *route = 1;
+            }
+            return 0;
+        }
+        printf("cybermode: public HTTPS via guest DNS IP failed stage=%d\n", stage);
+    } else {
+        printf("cybermode: public DNS failed (QEMU DNS %s)\n", QEMU_DNS_ADDR);
+    }
+
+    /* The CI runner resolves this target before boot; this tests the guest's public
+     * TCP/TLS route even if its general DNS resolver is not configured. SNI,
+     * certificate-chain, hostname, and certificate-date checks still apply. */
+    {
+        const char *p = CYBERMODE_PUBLIC_TEST_FALLBACK_IPS;
+        while (*p != '\0') {
+            size_t n = 0;
+            while (p[n] != '\0' && p[n] != ',') {
+                n++;
+            }
+            if (n > 0 && n < sizeof(ip_text)) {
+                char candidate[16];
+                memcpy(candidate, p, n);
+                candidate[n] = '\0';
+                address = inet_addr(candidate);
+                if (address != INADDR_NONE && address != INADDR_ANY) {
+                    printf("cybermode: public HTTPS trying fallback IP %s with SNI\n", candidate);
+                    result = HttpsFetchAtAddress(PUBLIC_TEST_HOST, PUBLIC_TEST_PORT, address, "/",
+                                                 CYBERMODE_PUBLIC_CA_PEM,
+                                                 sizeof(CYBERMODE_PUBLIC_CA_PEM),
+                                                 PUBLIC_TEST_HOST, out, out_capacity, &stage);
+                    if (result == 0) {
+                        if (route != NULL) {
+                            *route = 2;
+                        }
+                        return 0;
+                    }
+                    printf("cybermode: public HTTPS fallback IP failed stage=%d\n", stage);
+                }
+            }
+            p += n;
+            if (*p == ',') {
+                p++;
+            }
+        }
+    }
+    return -1;
 }
