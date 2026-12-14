@@ -349,7 +349,7 @@ static volatile int g_btnDown = 0;
 static char g_inputName[64] = "none";
 /* ---------- state ---------- */
 
-static char g_notes[1024];
+static char g_notes[8192];
 static size_t g_notesLen = 0;
 static char g_calcDisplay[32] = "0";
 static double g_calcAccum = 0.0;
@@ -1451,7 +1451,7 @@ static void DrawDock(void)
     DrawText(g_screen == SCREEN_HOME ? "PICK AN APP" : "ESC OR BACK RETURNS HOME", 328,
              DOCK_Y + 12, 2, 3, C_MUTED);
     DrawText(g_status, 328, DOCK_Y + 32, 2, 3, C_ACCENT_D);
-    DrawTextRight("V7 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
+    DrawTextRight("V8 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
     DrawTextRight(line, WIDTH - MARGIN, DOCK_Y + 33, 2, 3, C_DIM);
 }
 
@@ -1960,7 +1960,7 @@ static void DrawSystemScreen(void)
     }
     FillRect(676, 88, 1, 240, C_EDGE);
     DrawAppIcon(4, 736, 92, 104, C_ACCENT_D, C_PANEL);
-    DrawTextCentered("CYBERMODE V7", 788, 210, 2, 3, C_TEXT);
+    DrawTextCentered("CYBERMODE V8", 788, 210, 2, 3, C_TEXT);
     DrawTextCentered("5 APPS - NO COMPOSITOR", 788, 232, 2, 2, C_MUTED);
     DrawTextCentered("BUILT BY GITHUB ACTIONS", 788, 252, 2, 2, C_DIM);
     DrawTextCentered("QEMU VERIFIED BUILD", 788, 272, 2, 2, C_DIM);
