@@ -191,7 +191,7 @@ jobs:
           sha256sum out/OHOS_Image.bin out/smallmmc.img > out/SHA256SUMS
 
       - name: Boot in QEMU ARM and capture the display
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           bash "$GITHUB_WORKSPACE/ohos-small-arm/boot-and-shoot.sh" /mnt/oh /mnt/shots "$PRODUCT"

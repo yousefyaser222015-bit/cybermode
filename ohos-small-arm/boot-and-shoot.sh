@@ -13,27 +13,43 @@ IMG="$ROOT/out/smallmmc.img"
 LOG="$OUT/serial.log"
 ls -l "$KERNEL" "$IMG"
 
-rm -f /tmp/ser /tmp/qmp.sock "$LOG"
-mkfifo /tmp/ser
-qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 -smp cpus=1 -m 1G \
-  -snapshot -bios "$KERNEL" -global virtio-mmio.force-legacy=false \
-  -device virtio-gpu-device,xres=960,yres=480 -device virtio-tablet-device \
-  -device virtio-keyboard-device \
-  -display none -vnc 127.0.0.1:20 \
-  -drive if=none,file="$IMG",format=raw,id=mmc -device virtio-blk-device,drive=mmc \
-  -device virtio-rng-device \
-  -qmp unix:/tmp/qmp.sock,server,nowait \
-  -serial mon:stdio < /tmp/ser > "$LOG" 2>&1 &
-QPID=$!
-exec 3> /tmp/ser
-cleanup() {
+# The guest writes to a copy of the disk image, so the image that ships stays untouched
+# and a second boot can be started on that same copy to prove what persisted.
+DISK=/tmp/cybermode-test.img
+cp -f "$IMG" "$DISK"
+rm -f "$LOG"
+QPID=
+
+startqemu() {
+  rm -f /tmp/ser /tmp/qmp.sock
+  mkfifo /tmp/ser
+  qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 -smp cpus=1 -m 1G \
+    -bios "$KERNEL" -global virtio-mmio.force-legacy=false \
+    -device virtio-gpu-device,xres=960,yres=480 -device virtio-tablet-device \
+    -device virtio-keyboard-device \
+    -display none -vnc 127.0.0.1:20 \
+    -drive if=none,file="$DISK",format=raw,id=mmc -device virtio-blk-device,drive=mmc \
+    -device virtio-rng-device \
+    -qmp unix:/tmp/qmp.sock,server,nowait \
+    -serial mon:stdio < /tmp/ser >> "$LOG" 2>&1 &
+  QPID=$!
+  exec 3> /tmp/ser
+}
+
+stopqemu() {
   exec 3>&- 2>/dev/null || true
-  if kill -0 "$QPID" 2>/dev/null; then
+  if [[ -n "${QPID:-}" ]] && kill -0 "$QPID" 2>/dev/null; then
     kill -TERM "$QPID" 2>/dev/null || true
     wait "$QPID" 2>/dev/null || true
   fi
+  QPID=
+  sleep 2
 }
+
+cleanup() { stopqemu; }
 trap cleanup EXIT
+
+startqemu
 
 ready=0
 for i in $(seq 1 180); do
@@ -317,11 +333,14 @@ if [[ "$readback" != *"accent=amber clock24=0 cards=0"* ]]; then
 fi
 echo "settings file holds: ${readback#*readback }"
 
-# Reboot the guest for real and check the app reads the same three values back.
+# Reboot the machine for real and check the app reads the same three values back.
+# The first guest is stopped and a new QEMU process boots the same disk, so this is a
+# cold boot of the board rather than a reload inside the running app.
 # "settings loaded" is printed once per process start, so it counts boots.
 boots_before=$(serial | awk '/cybermode: settings loaded/ {n++} END {print n+0}')
-echo "rebooting the guest (boot $boots_before), settings must survive"
-act reset
+echo "rebooting the machine (boot $boots_before), the settings must survive"
+stopqemu
+startqemu
 booted=0
 for i in $(seq 1 240); do
   boots_now=$(serial | awk '/cybermode: settings loaded/ {n++} END {print n+0}')
@@ -334,6 +353,10 @@ if [[ "$booted" != 1 ]]; then
   tail -60 "$LOG" || true
   exit 1
 fi
+for i in $(seq 1 60); do
+  if serial | grep -q 'cybermode: ui start'; then break; fi
+  sleep 1
+done
 sleep 3
 shot 19-reboot-desktop.png
 boots_after=$(serial | awk '/cybermode: settings loaded/ {n++} END {print n+0}')
