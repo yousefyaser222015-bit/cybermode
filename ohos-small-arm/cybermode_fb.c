@@ -69,6 +69,11 @@
 #define C_DIM 0x003A5866u
 #define C_WARN 0x00E0A030u
 #define C_HOLE 0x0005080Cu
+#define C_SHADOW 0x00020305u
+#define C_TITLE 0x00101F2Bu
+#define C_TITLE_HI 0x001B3547u
+#define C_DANGER 0x00D9564Au
+#define C_DANGER_D 0x007A2A24u
 
 struct Rect {
     int x;
@@ -315,6 +320,37 @@ static void ThickLine(int x0, int y0, int x1, int y1, int thickness, uint32_t co
     }
 }
 
+/* sine of an angle in whole degrees, scaled by 1024 (Bhaskara I approximation).
+ * The clock face only needs a few degrees of resolution and this keeps the app free of
+ * a libm dependency. */
+static int SinDeg(int deg)
+{
+    int a = ((deg % 360) + 360) % 360;
+    int sign = 1;
+    int x;
+    int num;
+    int den;
+    if (a > 180) {
+        a -= 180;
+        sign = -1;
+    }
+    if (a > 90) {
+        a = 180 - a;
+    }
+    x = a;
+    num = 4 * x * (180 - x);
+    den = 40500 - x * (180 - x);
+    if (den == 0) {
+        return 0;
+    }
+    return sign * (num * 1024) / den;
+}
+
+static int CosDeg(int deg)
+{
+    return SinDeg(deg + 90);
+}
+
 /* vertical gradient, top colour at y, bottom colour at y+h-1 */
 static void GradientV(int x, int y, int w, int h, uint32_t top, uint32_t bot)
 {
@@ -388,6 +424,10 @@ static int g_hover = -1; /* hovered launcher tile, -1 for none */
 #define HIT_CALC 5
 #define HIT_FILE 6
 #define HIT_LIST 7
+#define HIT_CLOSE 8
+#define HIT_START 9
+#define HIT_MENU_ITEM 10
+#define HIT_TASKBAR_APP 11
 
 static int g_hitKind = HIT_NONE;
 static int g_hitIndex = -1;
@@ -397,6 +437,9 @@ static char g_status[40] = "READY";
 
 /* set whenever the whole frame has to be composed again */
 static int g_fullDirty = 1;
+
+/* the start menu is a popup over the desktop */
+static int g_menuOpen = 0;
 
 /* live system facts for the System page, read from /proc when the page is opened */
 static unsigned long g_memTotalKb;
@@ -1261,76 +1304,114 @@ static void EnterDir(int index)
 /* ---------- layout ---------- */
 
 #define MARGIN 24
-#define STATUS_H 44
-#define DOCK_H 64
-#define DOCK_Y (HEIGHT - DOCK_H)
-#define TILE_Y 92
-#define TILE_W 168
-#define TILE_H 196
-#define TILE_GAP 18
-#define ICON_S 64
-#define CARD_Y 306
-#define CARD_H 86
-#define CARD_W 293
-#define CARD_GAP 16
-#define CARD_X0 MARGIN
-#define DOCK_ICON_X0 64
-#define DOCK_ICON_STEP 48
-#define DOCK_ICON_S 26
+#define STATUS_H 32
+#define TASKBAR_H 48
+#define TASKBAR_Y (HEIGHT - TASKBAR_H)
 
-static const char *kAppNames[APP_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM"};
+/* every app runs in a window: frame, title bar, close control, hint strip */
+#define WIN_X 16
+#define WIN_Y 40
+#define WIN_W (WIDTH - 2 * WIN_X)
+#define WIN_H (TASKBAR_Y - WIN_Y - 20)
+#define TITLE_H 36
+#define CX (WIN_X + 16)
+#define CY (WIN_Y + TITLE_H + 8)
+#define CW (WIN_W - 32)
+#define CONTENT_BOTTOM (WIN_Y + WIN_H - 32)
+#define CH (CONTENT_BOTTOM - CY)
+
+#define START_X 8
+#define START_Y (TASKBAR_Y + 6)
+#define START_W 104
+#define START_H 36
+#define MENU_X 8
+#define MENU_W 300
+#define MENU_HEAD 30
+#define MENU_ITEM_H 44
+#define MENU_Y (TASKBAR_Y - 10 - (APP_COUNT * MENU_ITEM_H + MENU_HEAD + 8))
+#define SHORTCUT_X 28
+#define SHORTCUT_Y 52
+#define SHORTCUT_W 190
+#define SHORTCUT_H 62
+
+static const char *kAppNames[APP_COUNT] = {"NOTES", "CALCULATOR", "FILES", "CLOCK", "SYSTEM"};
+static const char *kAppShort[APP_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM"};
 static const char *kAppTags[APP_COUNT] = {"LOCAL TEXT", "BASIC MATH", "DATA FOLDER",
                                           "CAIRO TIME", "ABOUT"};
+static const char *kAppHints[APP_COUNT] = {
+    "TYPE TO WRITE - ENTER NEW LINE - BACKSPACE DELETE",
+    "CLICK THE KEYS OR TYPE NUMBERS AND OPERATORS",
+    "CLICK A FOLDER TO OPEN IT, A FILE TO PREVIEW IT",
+    "TIME FROM THE PL031 RTC - CAIRO RULES",
+    "READ ONLY - SYSTEM FACTS FROM THE BOARD"
+};
 
-static struct Rect TileRect(int i)
+static struct Rect StartRect(void)
 {
-    struct Rect r;
-    r.x = MARGIN + i * (TILE_W + TILE_GAP);
-    r.y = TILE_Y;
-    r.w = TILE_W;
-    r.h = TILE_H;
+    struct Rect r = {START_X, START_Y, START_W, START_H};
     return r;
 }
 
-static struct Rect BackRect(void)
+static struct Rect TaskbarAppRect(void)
 {
-    struct Rect r = {20, 8, 40, 36};
+    struct Rect r = {START_X + START_W + 12, TASKBAR_Y + 6, 168, 36};
     return r;
 }
 
-static struct Rect DockRect(int i)
+static struct Rect CloseRect(void)
 {
-    struct Rect r;
-    r.x = DOCK_ICON_X0 - 9 + i * DOCK_ICON_STEP;
-    r.y = DOCK_Y + 12;
-    r.w = 44;
-    r.h = 40;
+    struct Rect r = {WIN_X + WIN_W - 46, WIN_Y + 6, 34, 24};
+    return r;
+}
+
+static struct Rect TitleRect(void)
+{
+    struct Rect r = {WIN_X + 1, WIN_Y + 1, WIN_W - 2, TITLE_H};
+    return r;
+}
+
+static struct Rect MenuRect(void)
+{
+    struct Rect r = {MENU_X, MENU_Y, MENU_W, MENU_HEAD + APP_COUNT * MENU_ITEM_H + 8};
+    return r;
+}
+
+static struct Rect MenuItemRect(int i)
+{
+    struct Rect r = {MENU_X + 6, MENU_Y + MENU_HEAD + i * MENU_ITEM_H, MENU_W - 12,
+                     MENU_ITEM_H - 4};
+    return r;
+}
+
+static struct Rect ShortcutRect(int i)
+{
+    struct Rect r = {SHORTCUT_X, SHORTCUT_Y + i * (SHORTCUT_H + 8), SHORTCUT_W, SHORTCUT_H};
     return r;
 }
 
 static struct Rect CalcKeyRect(int row, int col)
 {
     struct Rect r;
-    r.x = 39 + col * (210 + 14);
-    r.y = 150 + row * (52 + 8);
-    r.w = 210;
-    r.h = 52;
+    r.x = CX + col * (216 + 10);
+    r.y = CY + 76 + row * (46 + 8);
+    r.w = 216;
+    r.h = 46;
     return r;
 }
 
 static struct Rect FileRowRect(int i)
 {
     struct Rect r;
-    r.x = MARGIN + 8;
-    r.y = 108 + i * 34;
-    r.w = 912 - 16;
-    r.h = 32;
+    r.x = CX + 4;
+    r.y = CY + 32 + i * 30;
+    r.w = CW - 8;
+    r.h = 28;
     return r;
 }
 
 static struct Rect ListButtonRect(void)
 {
-    struct Rect r = {816, 70, 100, 30};
+    struct Rect r = {CX + CW - 100, CY + 2, 96, 26};
     return r;
 }
 
@@ -1341,8 +1422,36 @@ static int InRect(const struct Rect *r, int x, int y)
 
 static int PointInTile(int i, int x, int y)
 {
-    struct Rect r = TileRect(i);
+    struct Rect r = ShortcutRect(i);
     return InRect(&r, x, y);
+}
+
+/* centre of a rect, used by the QEMU test so a tap does not depend on a magic number */
+static void LogRect(const char *what, int index, struct Rect r)
+{
+    if (index >= 0) {
+        printf("cybermode: ui %s %d %d %d\n", what, index, r.x + r.w / 2, r.y + r.h / 2);
+    } else {
+        printf("cybermode: ui %s %d %d\n", what, r.x + r.w / 2, r.y + r.h / 2);
+    }
+}
+
+static void LogUiRects(void)
+{
+    int i;
+    LogRect("start", -1, StartRect());
+    LogRect("close", -1, CloseRect());
+    for (i = 0; i < APP_COUNT; i++) {
+        LogRect("item", i, MenuItemRect(i));
+        LogRect("shortcut", i, ShortcutRect(i));
+    }
+    for (i = 0; i < 16; i++) {
+        LogRect("calc", i, CalcKeyRect(i / 4, i % 4));
+    }
+    for (i = 0; i < 8; i++) {
+        LogRect("row", i, FileRowRect(i));
+    }
+    LogRect("list", -1, ListButtonRect());
 }
 
 static void HitTest(int x, int y)
@@ -1351,16 +1460,31 @@ static void HitTest(int x, int y)
     struct Rect r;
     g_hitKind = HIT_NONE;
     g_hitIndex = -1;
-    if (y < STATUS_H) {
+    if (g_menuOpen) {
+        for (i = 0; i < APP_COUNT; i++) {
+            r = MenuItemRect(i);
+            if (InRect(&r, x, y)) {
+                g_hitKind = HIT_MENU_ITEM;
+                g_hitIndex = i;
+                return;
+            }
+        }
+    }
+    r = StartRect();
+    if (InRect(&r, x, y)) {
+        g_hitKind = HIT_START;
         return;
     }
-    for (i = 0; i < APP_COUNT; i++) {
-        r = DockRect(i);
+    if (g_screen != SCREEN_HOME) {
+        r = TaskbarAppRect();
         if (InRect(&r, x, y)) {
-            g_hitKind = HIT_DOCK;
-            g_hitIndex = i;
+            g_hitKind = HIT_TASKBAR_APP;
+            g_hitIndex = g_screen - 1;
             return;
         }
+    }
+    if (y >= TASKBAR_Y) {
+        return;
     }
     if (g_screen == SCREEN_HOME) {
         for (i = 0; i < APP_COUNT; i++) {
@@ -1372,9 +1496,9 @@ static void HitTest(int x, int y)
         }
         return;
     }
-    r = BackRect();
+    r = CloseRect();
     if (InRect(&r, x, y)) {
-        g_hitKind = HIT_BACK;
+        g_hitKind = HIT_CLOSE;
         return;
     }
     if (g_screen == SCREEN_CALC) {
@@ -1391,7 +1515,6 @@ static void HitTest(int x, int y)
             r = ListButtonRect();
             if (InRect(&r, x, y)) {
                 g_hitKind = HIT_LIST;
-                return;
             }
             return;
         }
@@ -1411,48 +1534,79 @@ static void HitTest(int x, int y)
 
 /* ---------- shared chrome ---------- */
 
-static void DrawStatusBar(void)
+static void DrawCross(int x, int y, int s, uint32_t color)
 {
-    GradientV(0, 0, WIDTH, STATUS_H, C_BG2, C_BG);
-    FillRect(0, STATUS_H - 1, WIDTH, 1, C_EDGE);
-    FillRect(0, STATUS_H - 1, 96, 1, C_ACCENT);
-    DrawMark(16, 12, 20, C_ACCENT, C_BG2);
-    DrawText("CYBERMODE", 46, 15, 2, 3, C_ACCENT);
-    FillRect(170, 14, 1, 16, C_EDGE);
-    DrawText(g_screen == SCREEN_HOME ? "DESKTOP" : kAppNames[g_screen - 1], 184, 15, 2, 3,
-             C_MUTED);
-    /* the header clock is an overlay: DrawOverlays() paints it */
+    ThickLine(x, y, x + s, y + s, 2, color);
+    ThickLine(x + s, y, x, y + s, 2, color);
 }
 
-static void DrawDock(void)
+static void DrawStatusBar(void)
 {
-    int i;
+    const char *title = g_screen == SCREEN_HOME ? "DESKTOP" : kAppNames[g_screen - 1];
+    GradientV(0, 0, WIDTH, STATUS_H, C_BG2, C_BG);
+    FillRect(0, STATUS_H - 1, WIDTH, 1, C_EDGE);
+    FillRect(0, STATUS_H - 1, 120, 1, C_ACCENT);
+    DrawMark(14, 8, 16, C_ACCENT, C_BG2);
+    DrawText("CYBERMODE", 38, 9, 2, 3, C_ACCENT);
+    FillRect(152, 9, 1, 14, C_EDGE);
+    DrawText(title, 166, 9, 2, 3, C_MUTED);
+    /* the clock on the right is an overlay: DrawOverlays() paints it */
+}
+
+static void DrawTaskbar(void)
+{
+    struct Rect s = StartRect();
     char line[96];
-    GradientV(0, DOCK_Y, WIDTH, DOCK_H, C_BG, C_BG2);
-    FillRect(0, DOCK_Y, WIDTH, 1, C_EDGE);
-    FillRect(0, DOCK_Y, WIDTH, 1, C_EDGE);
-    DrawMark(20, DOCK_Y + 18, 28, C_ACCENT, C_BG);
-    for (i = 0; i < APP_COUNT; i++) {
-        struct Rect r = DockRect(i);
-        int active = (g_screen == i + 1);
-        int hot = (g_hitKind == HIT_DOCK && g_hitIndex == i);
-        int pressed = hot && g_btnDown;
-        int bx = DOCK_ICON_X0 + i * DOCK_ICON_STEP;
-        if (hot || active || pressed) {
-            FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
-        }
-        DrawAppIcon(i, bx, DOCK_Y + 19, DOCK_ICON_S, active ? C_ACCENT : C_TEXT, hot ? C_TILE_HI : C_BG);
-        if (active) {
-            FillRect(r.x + 12, DOCK_Y + 50, 20, 2, C_ACCENT);
-        }
+    int hot = (g_hitKind == HIT_START);
+    int pressed = hot && g_btnDown;
+
+    GradientV(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_BG, C_BG2);
+    FillRect(0, TASKBAR_Y, WIDTH, 1, C_EDGE_HI);
+
+    FillRoundRect(s.x, s.y, s.w, s.h, 8, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
+    FillRect(s.x + 1, s.y + 1, s.w - 2, 1, hot ? C_ACCENT : C_EDGE);
+    DrawMark(s.x + 10, s.y + 10, 16, hot ? C_TEXT : C_ACCENT, pressed ? C_ACCENT_D : C_TILE);
+    DrawText("START", s.x + 34, s.y + 11, 2, 3, hot ? C_TEXT : C_MUTED);
+
+    if (g_screen != SCREEN_HOME) {
+        struct Rect a = TaskbarAppRect();
+        int app = g_screen - 1;
+        int ahot = (g_hitKind == HIT_TASKBAR_APP);
+        FillRoundRect(a.x, a.y, a.w, a.h, 8, C_TILE_HI);
+        FillRect(a.x + 10, a.y + a.h - 3, a.w - 20, 2, C_ACCENT);
+        DrawAppIcon(app, a.x + 10, a.y + 6, 24, C_ACCENT, C_TILE_HI);
+        DrawText(kAppShort[app], a.x + 44, a.y + 11, 2, 3, ahot ? C_TEXT : C_MUTED);
     }
-    FillRect(312, DOCK_Y + 18, 1, 28, C_EDGE);
-    snprintf(line, sizeof(line), "%.28s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
-    DrawText(g_screen == SCREEN_HOME ? "PICK AN APP" : "ESC OR BACK RETURNS HOME", 328,
-             DOCK_Y + 12, 2, 3, C_MUTED);
-    DrawText(g_status, 328, DOCK_Y + 32, 2, 3, C_ACCENT_D);
-    DrawTextRight("V8 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
-    DrawTextRight(line, WIDTH - MARGIN, DOCK_Y + 33, 2, 3, C_DIM);
+
+    snprintf(line, sizeof(line), "%.30s", g_status);
+    DrawText(line, 300, TASKBAR_Y + 12, 2, 3, C_ACCENT_D);
+    DrawTextRight("V9 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
+    snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
+    DrawTextRight(line, WIDTH - MARGIN, TASKBAR_Y + 26, 2, 3, C_DIM);
+}
+
+static void DrawStartMenu(void)
+{
+    struct Rect m = MenuRect();
+    int i;
+    FillRoundRect(m.x + 4, m.y + 5, m.w, m.h, 12, C_SHADOW);
+    Panel(m.x, m.y, m.w, m.h, 12, C_PANEL, C_EDGE_HI);
+    FillRect(m.x + 12, m.y + MENU_HEAD - 1, m.w - 24, 1, C_EDGE);
+    DrawText("APPS", m.x + 14, m.y + 9, 2, 3, C_ACCENT);
+    DrawTextRight("5 INSTALLED", m.x + m.w - 14, m.y + 9, 2, 2, C_DIM);
+    for (i = 0; i < APP_COUNT; i++) {
+        struct Rect r = MenuItemRect(i);
+        int hot = (g_hitKind == HIT_MENU_ITEM && g_hitIndex == i);
+        int pressed = hot && g_btnDown;
+        if (hot) {
+            FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_ACCENT_D : C_TILE_HI);
+            FillRect(r.x, r.y + 8, 3, r.h - 16, C_ACCENT);
+        }
+        DrawAppIcon(i, r.x + 12, r.y + 10, 24, hot ? C_TEXT : C_ACCENT,
+                    hot ? C_TILE_HI : C_PANEL);
+        DrawText(kAppNames[i], r.x + 48, r.y + 8, 2, 3, hot ? C_TEXT : C_TEXT);
+        DrawText(kAppTags[i], r.x + 48, r.y + 24, 2, 2, C_MUTED);
+    }
 }
 
 static void DrawHome(void)
@@ -1465,58 +1619,73 @@ static void DrawHome(void)
     if (now == 0) {
         now = time(NULL);
     }
-    DrawText("APPS", MARGIN, 58, 2, 3, C_ACCENT);
-    FillRect(MARGIN + 52, 64, 40, 2, C_ACCENT_D);
-    if (now > 1600000000) {
-        CairoNow(now, &lt, NULL);
-        snprintf(line, sizeof(line), "%s %02d %s", kWday[lt.tm_wday % 7], lt.tm_mday,
-                 kMon[lt.tm_mon % 12]);
-        DrawTextRight(line, WIDTH - MARGIN, 58, 2, 3, C_MUTED);
-    }
+
+    /* desktop shortcuts down the left edge */
     for (i = 0; i < APP_COUNT; i++) {
-        struct Rect r = TileRect(i);
+        struct Rect r = ShortcutRect(i);
         int hot = (g_hitKind == HIT_TILE && g_hitIndex == i);
         int pressed = hot && g_btnDown;
-        Panel(r.x, r.y, r.w, r.h, 12, pressed ? C_TILE_HI : (hot ? C_TILE_HI : C_TILE),
-              hot ? C_ACCENT : C_EDGE);
-        if (pressed) {
-            FillRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 11, C_PANEL_HI);
-        }
-        DrawAppIcon(i, r.x + (TILE_W - ICON_S) / 2, r.y + 26, ICON_S, hot ? C_ACCENT : C_TEXT,
-                    (hot || pressed) ? C_PANEL_HI : C_TILE);
-        DrawTextCentered(kAppNames[i], r.x + r.w / 2, r.y + 116, 3, 4, hot ? C_ACCENT : C_TEXT);
-        DrawTextCentered(kAppTags[i], r.x + r.w / 2, r.y + 148, 2, 3, C_MUTED);
         if (hot) {
-            FillRect(r.x + 58, r.y + 170, 52, 2, C_ACCENT);
+            FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_TILE_HI : C_PANEL_HI);
+            FillRect(r.x, r.y + 10, 3, r.h - 20, C_ACCENT);
         }
+        DrawAppIcon(i, r.x + 10, r.y + 13, 36, hot ? C_TEXT : C_MUTED,
+                    hot ? C_PANEL_HI : C_BG2);
+        DrawText(kAppShort[i], r.x + 58, r.y + 16, 2, 3, hot ? C_ACCENT : C_TEXT);
+        DrawText(kAppTags[i], r.x + 58, r.y + 36, 2, 2, C_DIM);
     }
-    /* quick facts under the launcher */
+
+    /* quick facts, like desktop widgets */
     {
         static const char *titles[3] = {"SYSTEM", "DISPLAY", "INPUT"};
         static const char *vals[3][2] = {
             {"OPENHARMONY 5.0.3", "LITEOS-A CORTEX-A7"},
             {"960 X 480 X 32", "VIRTIO-GPU FRAMEBUFFER"},
-            {"VIRTIO TABLET + KBD", "EVENTS 000000"},
+            {"VIRTIO TABLET + KBD", ""},
         };
         for (i = 0; i < 3; i++) {
-            int cx = CARD_X0 + i * (CARD_W + CARD_GAP);
-            Panel(cx, CARD_Y, CARD_W, CARD_H, 10, C_PANEL, C_EDGE);
-            FillRect(cx + 16, CARD_Y + 18, 3, 12, C_ACCENT);
-            DrawText(titles[i], cx + 28, CARD_Y + 16, 2, 3, C_ACCENT);
-            DrawText(vals[i][0], cx + 16, CARD_Y + 38, 2, 2, C_TEXT);
+            int cx = 244 + (i % 2) * 356;
+            int cy = 60 + (i / 2) * 118;
+            int w = 344;
+            Panel(cx, cy, w, 104, 10, C_PANEL, C_EDGE);
+            FillRect(cx + 14, cy + 18, 3, 12, C_ACCENT);
+            DrawText(titles[i], cx + 26, cy + 16, 2, 3, C_ACCENT);
+            DrawText(vals[i][0], cx + 14, cy + 40, 2, 2, C_TEXT);
             if (i == 2) {
-                snprintf(line, sizeof(line), "%s %06d", g_inputFd >= 0 ? "EVENTS" : "NO DEVICE",
-                         g_events);
-                DrawText(line, cx + 16, CARD_Y + 58, 2, 2, C_MUTED);
+                snprintf(line, sizeof(line), "EVENTS %06d", g_events);
+                DrawText(line, cx + 14, cy + 60, 2, 2, C_MUTED);
+                DrawText(g_inputFd >= 0 ? "INPUT READY" : "NO INPUT DEVICE", cx + 14, cy + 78, 2,
+                         2, C_DIM);
             } else {
-                DrawText(vals[i][1], cx + 16, CARD_Y + 58, 2, 2, C_MUTED);
+                DrawText(vals[i][1], cx + 14, cy + 60, 2, 2, C_MUTED);
+                if (i == 1) {
+                    DrawText("NO COMPOSITOR", cx + 14, cy + 78, 2, 2, C_DIM);
+                } else {
+                    DrawText("SINGLE PROCESS", cx + 14, cy + 78, 2, 2, C_DIM);
+                }
             }
         }
     }
-    DrawTextCentered("CLICK AN APP, PRESS 1 TO 5, OR USE THE DOCK", WIDTH / 2, 400, 2, 3, C_DIM);
+
+    if (now > 1600000000) {
+        CairoNow(now, &lt, NULL);
+        snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[lt.tm_wday % 7], lt.tm_mday,
+                 kMon[lt.tm_mon % 12], lt.tm_year + 1900);
+        DrawText(line, 244, 358, 2, 3, C_MUTED);
+    }
+    DrawText("PRESS START, CLICK A SHORTCUT, OR PRESS 1 TO 5", 244, 384, 2, 3, C_DIM);
 }
 
-/* ---------- app screens ---------- */
+static struct Rect ClockSecondsRect(void)
+{
+    struct Rect r;
+    r.w = TextWidth("00:00:00", 4, 4) + 8;
+    r.x = CX + 446 + (CW - 446) / 2 - r.w / 2;
+    r.y = CY + 84;
+    r.h = 30;
+    return r;
+}
+/* ---------- app screens: each one draws inside the window content area ---------- */
 
 static void DrawChip(int x, int y, const char *label, uint32_t color)
 {
@@ -1525,10 +1694,40 @@ static void DrawChip(int x, int y, const char *label, uint32_t color)
     DrawText(label, x + 10, y + 5, 2, 2, color);
 }
 
+/* frame, title bar, close control and hint strip shared by every app window */
+static void DrawWindowChrome(int app)
+{
+    struct Rect c = CloseRect();
+    int hot = (g_hitKind == HIT_CLOSE);
+    int pressed = hot && g_btnDown;
+
+    FillRoundRect(WIN_X + 5, WIN_Y + 7, WIN_W, WIN_H, 14, C_SHADOW);
+    Panel(WIN_X, WIN_Y, WIN_W, WIN_H, 14, C_PANEL, C_EDGE_HI);
+
+    FillRoundRect(WIN_X + 1, WIN_Y + 1, WIN_W - 2, TITLE_H, 13, C_TITLE_HI);
+    FillRect(WIN_X + 1, WIN_Y + TITLE_H - 14, WIN_W - 2, 14, C_TITLE);
+    FillRect(WIN_X + 12, WIN_Y + 2, WIN_W - 24, 1, C_EDGE_HI);
+    FillRect(WIN_X + 1, WIN_Y + TITLE_H, WIN_W - 2, 1, C_ACCENT_D);
+
+    DrawAppIcon(app, WIN_X + 14, WIN_Y + 9, 20, C_ACCENT, C_TITLE);
+    DrawText(kAppNames[app], WIN_X + 46, WIN_Y + 11, 2, 3, C_TEXT);
+    DrawText(kAppTags[app], WIN_X + 62 + TextWidth(kAppNames[app], 2, 3), WIN_Y + 13, 2, 2,
+             C_DIM);
+
+    FillRoundRect(c.x, c.y, c.w, c.h, 6, pressed ? C_DANGER : (hot ? C_DANGER_D : C_TITLE));
+    FillRect(c.x + 1, c.y + 1, c.w - 2, 1, hot ? C_DANGER : C_EDGE);
+    DrawCross(c.x + 11, c.y + 6, 12, hot ? C_TEXT : C_MUTED);
+
+    FillRect(CX, WIN_Y + WIN_H - 24, CW, 1, C_EDGE);
+    DrawText(kAppHints[app], CX, WIN_Y + WIN_H - 18, 2, 3, C_DIM);
+    DrawCross(WIN_X + WIN_W - 30, WIN_Y + WIN_H - 18, 8, C_DIM);
+    DrawText("CLOSE", WIN_X + WIN_W - 88, WIN_Y + WIN_H - 18, 2, 2, C_DIM);
+}
+
 #define NOTES_WRAP 72
-#define NOTES_TOP 116
+#define NOTES_TOP (CY + 36)
 #define NOTES_STEP 20
-#define NOTES_BOTTOM 372
+#define NOTES_BOTTOM (CONTENT_BOTTOM - 30)
 
 /* number of wrapped lines the notes text occupies */
 static int NotesLineCount(void)
@@ -1565,13 +1764,12 @@ static void DrawNotesScreen(void)
     char line[NOTES_WRAP + 8];
     char foot[64];
 
-    Panel(MARGIN, 60, WIDTH - 2 * MARGIN, 332, 12, C_PANEL, C_EDGE);
-    DrawText("/STORAGE/DATA/NOTES.TXT", MARGIN + 20, 74, 2, 2, C_ACCENT);
-    DrawChip(WIDTH - MARGIN - 120, 70, "AUTOSAVE", C_ACCENT_D);
-    FillRect(MARGIN + 16, 102, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
+    DrawText("/STORAGE/DATA/NOTES.TXT", CX, CY + 2, 2, 2, C_ACCENT);
+    DrawChip(CX + CW - 108, CY - 4, "AUTOSAVE", C_ACCENT_D);
+    FillRect(CX, CY + 24, CW, 1, C_EDGE);
 
     /* the caret always sits at the end of the text, so the panel follows the tail
-     * of a note that is longer than the screen instead of hiding the new lines */
+     * of a note that is longer than the window instead of hiding the new lines */
     total = NotesLineCount();
     visible = (NOTES_BOTTOM - NOTES_TOP) / NOTES_STEP + 1;
     skip = total - visible;
@@ -1588,7 +1786,7 @@ static void DrawNotesScreen(void)
         if (emit) {
             line[n] = '\0';
             if (lineNo >= skip) {
-                DrawText(line, MARGIN + 20, y, 2, 2, C_TEXT);
+                DrawText(line, CX + 4, y, 2, 2, C_TEXT);
                 y += NOTES_STEP;
             }
             lineNo++;
@@ -1606,14 +1804,14 @@ static void DrawNotesScreen(void)
         line[n] = '\0';
         if (lineNo >= skip) {
             if (n > 0) {
-                DrawText(line, MARGIN + 20, y, 2, 2, C_TEXT);
+                DrawText(line, CX + 4, y, 2, 2, C_TEXT);
             }
-            FillRect(MARGIN + 20 + TextWidth(line, 2, 2) + 3, y, 2, 14, C_ACCENT);
+            FillRect(CX + 4 + TextWidth(line, 2, 2) + 3, y, 2, 14, C_ACCENT);
         }
     }
 
     if (g_notesLen == 0) {
-        DrawText("START TYPING TO WRITE A NOTE", MARGIN + 20, NOTES_TOP, 2, 3, C_MUTED);
+        DrawText("START TYPING TO WRITE A NOTE", CX + 4, NOTES_TOP, 2, 3, C_MUTED);
     }
     if (skip > 0) {
         snprintf(foot, sizeof(foot), "LAST %d OF %d LINES", visible, total);
@@ -1622,11 +1820,9 @@ static void DrawNotesScreen(void)
     } else {
         snprintf(foot, sizeof(foot), "%d LINES", total);
     }
-    DrawText(foot, MARGIN + 20, 372, 2, 2, C_DIM);
+    DrawText(foot, CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
     snprintf(foot, sizeof(foot), "%u BYTES SAVED", (unsigned)g_notesLen);
-    DrawTextRight(foot, WIDTH - MARGIN - 20, 372, 2, 2, C_DIM);
-    DrawTextCentered("TYPE TO WRITE - ENTER NEW LINE - BACKSPACE DELETE", WIDTH / 2, 400, 2, 3,
-                     C_DIM);
+    DrawTextRight(foot, CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
 }
 
 static void DrawCalculatorScreen(void)
@@ -1637,33 +1833,33 @@ static void DrawCalculatorScreen(void)
     };
     int row;
     int col;
-    Panel(MARGIN, 60, WIDTH - 2 * MARGIN, 84, 12, C_PANEL, C_EDGE);
-    DrawText("RESULT", MARGIN + 20, 74, 2, 2, C_ACCENT);
-    DrawTextRight(g_calcDisplay, WIDTH - MARGIN - 20, 92, 6, 4, C_TEXT);
+
+    Panel(CX, CY, CW, 62, 10, C_PANEL_HI, C_EDGE);
+    DrawText("RESULT", CX + 14, CY + 8, 2, 2, C_ACCENT);
+    DrawTextRight(g_calcDisplay, CX + CW - 16, CY + 22, 5, 5, C_TEXT);
+    if (g_calcPending != 0) {
+        char pend[24];
+        snprintf(pend, sizeof(pend), "PENDING %c", g_calcPending);
+        DrawText(pend, CX + 14, CY + 34, 2, 2, C_DIM);
+    }
+
     for (row = 0; row < 4; row++) {
         for (col = 0; col < 4; col++) {
             struct Rect r = CalcKeyRect(row, col);
-            int id = row * 4 + col;
-            int hot = (g_hitKind == HIT_CALC && g_hitIndex == id);
+            int index = row * 4 + col;
+            int hot = (g_hitKind == HIT_CALC && g_hitIndex == index);
             int pressed = hot && g_btnDown;
-            int op = (col == 3 || row == 3);
-            uint32_t fill = C_PANEL;
-            uint32_t ink = op ? C_ACCENT : C_TEXT;
-            if (keys[row][col][0] == '=') {
-                fill = hot ? C_ACCENT : C_ACCENT_D;
-                ink = C_BG;
-            } else if (pressed) {
-                fill = C_ACCENT_D;
-                ink = C_BG;
-            } else if (hot) {
-                fill = C_PANEL_HI;
-                ink = C_ACCENT;
-            }
-            Panel(r.x, r.y, r.w, r.h, 10, fill, hot ? C_ACCENT : C_EDGE);
-            DrawTextCentered(keys[row][col], r.x + r.w / 2, r.y + 16, 3, 3, ink);
+            int accent = (index == 15 || index == 3 || index == 7 || index == 11);
+            int equals = (index == 14);
+            uint32_t fill = equals ? (pressed ? C_ACCENT_D : C_ACCENT)
+                                   : (pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
+            uint32_t ink = equals ? C_BG : (accent ? C_ACCENT : C_TEXT);
+            FillRoundRect(r.x, r.y, r.w, r.h, 8, fill);
+            FillRect(r.x + 1, r.y + 1, r.w - 2, 1, hot && !equals ? C_EDGE_HI : fill);
+            DrawTextCentered(keys[row][col], r.x + r.w / 2, r.y + 13, 3, 4,
+                             equals ? C_BG : ink);
         }
     }
-    DrawTextCentered("CLICK THE KEYS OR TYPE NUMBERS AND OPERATORS", WIDTH / 2, 400, 2, 3, C_DIM);
 }
 
 static void DrawSmallFileIcon(int x, int y, char kind, uint32_t ink, uint32_t hole)
@@ -1716,27 +1912,28 @@ static void DrawFilesScreen(void)
 {
     int row = 0;
     char line[80];
-    Panel(MARGIN, 60, WIDTH - 2 * MARGIN, 332, 12, C_PANEL, C_EDGE);
+
     if (g_filePreviewOpen) {
         struct Rect b = ListButtonRect();
         int hot = (g_hitKind == HIT_LIST);
-        DrawText(g_filePreviewName, MARGIN + 20, 74, 2, 2, C_ACCENT);
+        DrawText(g_filePreviewName, CX, CY + 2, 2, 2, C_ACCENT);
         Panel(b.x, b.y, b.w, b.h, 8, hot ? C_TILE_HI : C_PANEL_HI, hot ? C_ACCENT : C_EDGE);
-        DrawTextCentered("LIST", b.x + b.w / 2, b.y + 9, 2, 3, hot ? C_ACCENT : C_TEXT);
-        FillRect(MARGIN + 16, 106, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
+        DrawTextCentered("LIST", b.x + b.w / 2, b.y + 7, 2, 3, hot ? C_ACCENT : C_TEXT);
+        FillRect(CX, CY + 28, CW, 1, C_EDGE);
         {
             size_t i = 0;
-            int y = 122;
+            int y = CY + 38;
             int n = 0;
             char buf[96];
-            while (i < g_filePreviewLen && y < 366) {
+            int bottom = CONTENT_BOTTOM - 30;
+            while (i < g_filePreviewLen && y < bottom) {
                 char c = g_filePreview[i++];
                 if (c == '\r') {
                     continue;
                 }
                 if (c == '\n' || n >= 74) {
                     buf[n] = '\0';
-                    DrawText(buf, MARGIN + 20, y, 2, 2, g_filePreviewError ? C_WARN : C_TEXT);
+                    DrawText(buf, CX + 4, y, 2, 2, g_filePreviewError ? C_WARN : C_TEXT);
                     n = 0;
                     y += 18;
                     if (c == '\n') {
@@ -1748,19 +1945,17 @@ static void DrawFilesScreen(void)
                 }
                 buf[n++] = c;
             }
-            if (n > 0 && y < 366) {
+            if (n > 0 && y < bottom) {
                 buf[n] = '\0';
-                DrawText(buf, MARGIN + 20, y, 2, 2, C_TEXT);
+                DrawText(buf, CX + 4, y, 2, 2, C_TEXT);
             }
             if (g_filePreviewLen == 0) {
-                DrawText("FILE IS EMPTY", MARGIN + 20, 122, 2, 3, C_MUTED);
+                DrawText("FILE IS EMPTY", CX + 4, CY + 38, 2, 3, C_MUTED);
             }
         }
         {
-            /* the footer carries the line count, so a file that runs past the panel says
-             * so instead of drawing a notice over its last visible line */
             int total = FilesPreviewLineCount();
-            int fit = (366 - 122) / 18 + 1;
+            int fit = ((CONTENT_BOTTOM - 30) - (CY + 38)) / 18 + 1;
             char note[48];
             if (g_filePreviewLen + 1 >= sizeof(g_filePreview)) {
                 snprintf(note, sizeof(note), "PREVIEW CAPPED AT 2KB");
@@ -1771,146 +1966,132 @@ static void DrawFilesScreen(void)
             } else {
                 snprintf(note, sizeof(note), "%d LINES", total);
             }
-            DrawText(note, MARGIN + 20, 372, 2, 2, C_DIM);
+            DrawText(note, CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
         }
         snprintf(line, sizeof(line), "%u BYTES READ ONLY", (unsigned)g_filePreviewLen);
-        DrawTextRight(line, WIDTH - MARGIN - 20, 372, 2, 2, C_DIM);
-        DrawTextCentered("TEXT PREVIEW - MAXIMUM 2KB", WIDTH / 2, 400, 2, 3, C_DIM);
+        DrawTextRight(line, CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
         return;
     }
+
     {
         const char *shown = g_dir;
         size_t len = strlen(g_dir);
-        while (TextWidth(shown, 2, 2) > 620 && len > 12) {
+        while (TextWidth(shown, 2, 2) > 600 && len > 12) {
             shown++;
             len--;
         }
-        DrawText(shown, MARGIN + 20, 74, 2, 2, C_ACCENT);
+        DrawText(shown, CX, CY + 2, 2, 2, C_ACCENT);
     }
     snprintf(line, sizeof(line), "%d ITEMS", g_fileCount);
-    DrawTextRight(line, WIDTH - MARGIN - 20, 74, 2, 2, C_MUTED);
-    FillRect(MARGIN + 16, 102, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
+    DrawTextRight(line, CX + CW, CY + 2, 2, 2, C_MUTED);
+    FillRect(CX, CY + 26, CW, 1, C_EDGE);
     if (!g_filesAvailable) {
-        DrawText("STORAGE FOLDER IS UNAVAILABLE", MARGIN + 20, 122, 2, 3, C_WARN);
+        DrawText("STORAGE FOLDER IS UNAVAILABLE", CX + 4, CY + 40, 2, 3, C_WARN);
         return;
     }
-    while (row < g_fileCount) {
+    {
+        int fit = (CONTENT_BOTTOM - 30 - (CY + 32)) / 30;
+        while (row < g_fileCount && row < fit) {
         struct Rect r = FileRowRect(row);
         int hot = (g_hitKind == HIT_FILE && g_hitIndex == row);
         if (hot) {
             FillRoundRect(r.x, r.y, r.w, r.h, 6, C_TILE_HI);
+            FillRect(r.x, r.y + 4, 3, r.h - 8, C_ACCENT);
         }
-        DrawSmallFileIcon(r.x + 10, r.y + 6, g_fileTypes[row], hot ? C_ACCENT : C_TEXT,
+        DrawSmallFileIcon(r.x + 12, r.y + 4, g_fileTypes[row], hot ? C_ACCENT : C_TEXT,
                           hot ? C_TILE_HI : C_PANEL);
         snprintf(line, sizeof(line), "%.60s", g_fileNames[row]);
-        DrawText(line, r.x + 40, r.y + 9, 2, 2, hot ? C_ACCENT : C_TEXT);
+        DrawText(line, r.x + 42, r.y + 7, 2, 2, hot ? C_ACCENT : C_TEXT);
         if (g_fileTypes[row] == 'D') {
-            DrawTextRight("DIR", r.x + r.w - 12, r.y + 9, 2, 2, C_MUTED);
+            DrawTextRight("DIR", r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
         } else if (g_fileTypes[row] == 'F') {
             snprintf(line, sizeof(line), "%u B", g_fileSizes[row]);
-            DrawTextRight(line, r.x + r.w - 12, r.y + 9, 2, 2, C_MUTED);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
         }
-        row++;
+            row++;
+        }
+        if (row < g_fileCount) {
+            snprintf(line, sizeof(line), "%d MORE ITEMS", g_fileCount - row);
+            DrawText(line, CX + 4, CONTENT_BOTTOM - 12, 2, 2, C_MUTED);
+        }
     }
     if (row == 0) {
-        DrawText("NO FILES YET - THE NOTES APP SAVES HERE", MARGIN + 20, 122, 2, 3, C_MUTED);
+        DrawText("NO FILES YET - THE NOTES APP SAVES HERE", CX + 4, CY + 40, 2, 3, C_MUTED);
     }
-    FillRect(MARGIN + 16, 356, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
-    DrawText("TEXT PREVIEW UP TO 2KB", MARGIN + 20, 366, 2, 2, C_DIM);
-    DrawTextRight("STORAGE READY", WIDTH - MARGIN - 20, 366, 2, 2, C_ACCENT_D);
-    DrawTextCentered("CLICK A FOLDER TO OPEN IT, A FILE TO PREVIEW IT", WIDTH / 2, 400, 2, 3,
-                     C_DIM);
-}
-
-static const int kCos30[12] = {100, 87, 50, 0, -50, -87, -100, -87, -50, 0, 50, 87};
-static const int kSin30[12] = {0, 50, 87, 100, 87, 50, 0, -50, -87, -100, -87, -50};
-
-/* unit vector times 100 for an angle in degrees, interpolated between 30 degree steps */
-static void UnitVec(int deg, int *ux, int *uy)
-{
-    int idx;
-    int frac;
-    deg = ((deg % 360) + 360) % 360;
-    idx = deg / 30;
-    frac = deg % 30;
-    *ux = (kCos30[idx] * (30 - frac) + kCos30[(idx + 1) % 12] * frac) / 30;
-    *uy = (kSin30[idx] * (30 - frac) + kSin30[(idx + 1) % 12] * frac) / 30;
-}
-
-static void DrawAnalogClock(int cx, int cy, int radius, const struct tm *lt)
-{
-    int i;
-    int ux;
-    int uy;
-    int hx;
-    int hy;
-    int mx;
-    int my;
-    RingCircle(cx, cy, radius, 2, C_EDGE_HI);
-    for (i = 0; i < 12; i++) {
-        int len = (i % 3 == 0) ? radius - 16 : radius - 9;
-        int size = (i % 3 == 0) ? 4 : 2;
-        FillRect(cx + kCos30[i] * len / 100 - size / 2, cy + kSin30[i] * len / 100 - size / 2,
-                 size, size, i % 3 == 0 ? C_TEXT : C_DIM);
-    }
-    UnitVec((lt->tm_hour % 12) * 30 + lt->tm_min / 2 - 90, &ux, &uy);
-    hx = cx + (radius - 36) * ux / 100;
-    hy = cy + (radius - 36) * uy / 100;
-    UnitVec(lt->tm_min * 6 - 90, &ux, &uy);
-    mx = cx + (radius - 20) * ux / 100;
-    my = cy + (radius - 20) * uy / 100;
-    ThickLine(cx, cy, hx, hy, 7, C_TEXT);
-    ThickLine(cx, cy, mx, my, 5, C_ACCENT);
-    FillCircle(cx, cy, 5, C_ACCENT);
-    FillCircle(cx, cy, 2, C_BG);
+    FillRect(CX, CONTENT_BOTTOM - 22, CW, 1, C_EDGE);
+    DrawText("TEXT PREVIEW UP TO 2KB", CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
+    DrawTextRight("STORAGE READY", CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_ACCENT_D);
 }
 
 static void DrawClockScreen(void)
 {
+    char line[64];
     time_t utc = RtcNow();
     struct tm lt;
     struct tm gt;
-    int off = CAIRO_STD_OFFSET;
-    char line[80];
+    int off = 0;
+    int cx = CX + 210;
+    int cy = CY + 150;
+    int r = 96;
+
     if (utc == 0) {
         utc = time(NULL);
     }
     CairoNow(utc, &lt, &off);
-    if (gmtime_r(&utc, &gt) == NULL) {
-        gt = lt;
-    }
-    Panel(MARGIN, 60, 432, 332, 12, C_PANEL, C_EDGE);
-    Panel(468, 60, 468, 332, 12, C_PANEL, C_EDGE);
-    DrawText("LOCAL - AFRICA/CAIRO", MARGIN + 20, 74, 2, 2, C_ACCENT);
-    DrawAnalogClock(MARGIN + 216, 186, 72, &lt);
-    /* the digital seconds under the face are an overlay */
-    snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[lt.tm_wday % 7], lt.tm_mday,
-             kMon[lt.tm_mon % 12], lt.tm_year + 1900);
-    DrawTextCentered(line, MARGIN + 216, 302, 2, 3, C_MUTED);
-    snprintf(line, sizeof(line), "UTC+%d %s", off / 3600,
-             (off == CAIRO_DST_OFFSET) ? "DST" : "STANDARD");
-    DrawTextCentered(line, MARGIN + 216, 326, 2, 3, C_TEXT);
-    FillRect(MARGIN + 24, 350, 432 - 48, 1, C_EDGE);
-    DrawTextCentered("PL031 RTC DIRECT READ", MARGIN + 216, 360, 2, 2, C_DIM);
+    CairoNow(utc, &gt, NULL);
 
-    DrawText("UTC", 488, 74, 2, 2, C_ACCENT);
+    Panel(CX, CY, 420, CH, 12, C_PANEL_HI, C_EDGE);
+    DrawText("CAIRO", CX + 16, CY + 12, 2, 3, C_ACCENT);
+    DrawTextRight("ANALOG", CX + 404, CY + 12, 2, 2, C_DIM);
+    RingCircle(cx, cy, r, 2, C_EDGE_HI);
+    RingCircle(cx, cy, r - 10, 1, C_EDGE);
+    /* hour ticks */
+    {
+        int i;
+        for (i = 0; i < 12; i++) {
+            int a = i * 30;
+            int x0 = cx + (r - 16) * SinDeg(a) / 1024;
+            int y0 = cy - (r - 16) * CosDeg(a) / 1024;
+            int x1 = cx + (r - 6) * SinDeg(a) / 1024;
+            int y1 = cy - (r - 6) * CosDeg(a) / 1024;
+            ThickLine(x0, y0, x1, y1, i % 3 == 0 ? 5 : 3, i % 3 == 0 ? C_ACCENT_D : C_EDGE_HI);
+        }
+    }
+    {
+        int hourDeg = (lt.tm_hour % 12) * 30 + lt.tm_min / 2;
+        int minDeg = lt.tm_min * 6 + lt.tm_sec / 10;
+        int secDeg = lt.tm_sec * 6;
+        ThickLine(cx, cy, cx + (r - 52) * SinDeg(hourDeg) / 1024,
+                  cy - (r - 52) * CosDeg(hourDeg) / 1024, 9, C_TEXT);
+        ThickLine(cx, cy, cx + (r - 26) * SinDeg(minDeg) / 1024,
+                  cy - (r - 26) * CosDeg(minDeg) / 1024, 6, C_ACCENT);
+        ThickLine(cx, cy, cx + (r - 18) * SinDeg(secDeg) / 1024,
+                  cy - (r - 18) * CosDeg(secDeg) / 1024, 2, C_DANGER);
+        FillCircle(cx, cy, 6, C_ACCENT);
+    }
+    DrawTextCentered("CAIRO LOCAL TIME", cx, CY + CH - 28, 2, 2, C_DIM);
+
+    Panel(CX + 436, CY, CW - 436, CH, 12, C_PANEL_HI, C_EDGE);
+    DrawText("UTC", CX + 452, CY + 12, 2, 2, C_ACCENT);
     snprintf(line, sizeof(line), "%02d:%02d", gt.tm_hour, gt.tm_min);
-    DrawTextCentered(line, 702, 104, 7, 5, C_TEXT);
+    DrawTextCentered(line, CX + 436 + (CW - 436) / 2, CY + 30, 7, 5, C_TEXT);
     snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[gt.tm_wday % 7], gt.tm_mday,
              kMon[gt.tm_mon % 12], gt.tm_year + 1900);
-    DrawTextCentered(line, 702, 168, 2, 3, C_MUTED);
-    FillRect(492, 196, 420, 1, C_EDGE);
-    DrawText("LOCAL OFFSET", 492, 214, 2, 2, C_MUTED);
+    DrawTextCentered(line, CX + 436 + (CW - 436) / 2, CY + 118, 2, 3, C_MUTED);
+    FillRect(CX + 448, CY + 144, CW - 460, 1, C_EDGE);
+    DrawText("LOCAL OFFSET", CX + 452, CY + 158, 2, 2, C_MUTED);
     snprintf(line, sizeof(line), "UTC+%d", off / 3600);
-    DrawTextRight(line, 908, 214, 2, 2, C_TEXT);
-    DrawText("DAYLIGHT SAVING", 492, 244, 2, 2, C_MUTED);
-    DrawTextRight((off == CAIRO_DST_OFFSET) ? "ACTIVE" : "NOT ACTIVE", 908, 244, 2, 2, C_TEXT);
-    DrawText("TIME SOURCE", 492, 274, 2, 2, C_MUTED);
-    DrawTextRight("PL031 + CAIRO RULES", 908, 274, 2, 2, C_TEXT);
-    DrawText("EPOCH", 492, 304, 2, 2, C_MUTED);
+    DrawTextRight(line, CX + CW - 16, CY + 158, 2, 2, C_TEXT);
+    DrawText("DAYLIGHT SAVING", CX + 452, CY + 186, 2, 2, C_MUTED);
+    DrawTextRight((off == CAIRO_DST_OFFSET) ? "ACTIVE" : "NOT ACTIVE", CX + CW - 16, CY + 186, 2,
+                  2, C_TEXT);
+    DrawText("TIME SOURCE", CX + 452, CY + 214, 2, 2, C_MUTED);
+    DrawTextRight("PL031 + CAIRO RULES", CX + CW - 16, CY + 214, 2, 2, C_TEXT);
+    DrawText("EPOCH", CX + 452, CY + 242, 2, 2, C_MUTED);
     snprintf(line, sizeof(line), "%lu", (unsigned long)utc);
-    DrawTextRight(line, 908, 304, 2, 2, C_TEXT);
-    DrawTextCentered("EGYPT DST RULES IN THE APP", 702, 356, 2, 2, C_DIM);
+    DrawTextRight(line, CX + CW - 16, CY + 242, 2, 2, C_TEXT);
+    DrawTextCentered("EGYPT DST RULES IN THE APP", CX + 436 + (CW - 436) / 2, CY + CH - 28, 2, 2,
+                     C_DIM);
 }
 
 static void DrawSystemScreen(void)
@@ -1923,6 +2104,7 @@ static void DrawSystemScreen(void)
     char up[32];
     const char *values[9];
     int i;
+    int split = CX + 600;
 
     if (g_memOk) {
         snprintf(mem, sizeof(mem), "%lu FREE OF %lu MB", g_memFreeKb / 1024, g_memTotalKb / 1024);
@@ -1949,38 +2131,45 @@ static void DrawSystemScreen(void)
     values[7] = "VIRTIO TABLET + KEYBOARD";
     values[8] = up;
 
-    Panel(MARGIN, 60, WIDTH - 2 * MARGIN, 332, 12, C_PANEL, C_EDGE);
+    Panel(CX, CY, CW, CH, 12, C_PANEL_HI, C_EDGE);
     for (i = 0; i < 9; i++) {
-        int y = 82 + i * 34;
-        DrawText(labels[i], MARGIN + 24, y, 2, 2, C_MUTED);
-        DrawText(values[i], MARGIN + 300, y, 2, 2, i == 0 ? C_ACCENT : C_TEXT);
+        int y = CY + 14 + i * 28;
+        DrawText(labels[i], CX + 16, y, 2, 2, C_MUTED);
+        DrawText(values[i], CX + 236, y, 2, 2, i == 0 ? C_ACCENT : C_TEXT);
         if (i < 8) {
-            FillRect(MARGIN + 24, y + 22, 600, 1, C_EDGE);
+            FillRect(CX + 16, y + 18, 560, 1, C_EDGE);
         }
     }
-    FillRect(676, 88, 1, 240, C_EDGE);
-    DrawAppIcon(4, 736, 92, 104, C_ACCENT_D, C_PANEL);
-    DrawTextCentered("CYBERMODE V8", 788, 210, 2, 3, C_TEXT);
-    DrawTextCentered("5 APPS - NO COMPOSITOR", 788, 232, 2, 2, C_MUTED);
-    DrawTextCentered("BUILT BY GITHUB ACTIONS", 788, 252, 2, 2, C_DIM);
-    DrawTextCentered("QEMU VERIFIED BUILD", 788, 272, 2, 2, C_DIM);
-    DrawTextCentered("SINGLE PROCESS, DIRECT FRAMEBUFFER, NO WINDOW MANAGER", WIDTH / 2, 400, 2, 2,
-                     C_DIM);
+    FillRect(split, CY + 16, 1, CH - 32, C_EDGE);
+    DrawAppIcon(4, split + 60, CY + 24, 72, C_ACCENT_D, C_PANEL_HI);
+    DrawTextCentered("CYBERMODE V9", split + 96, CY + 112, 2, 3, C_TEXT);
+    DrawTextCentered("5 APPS - NO COMPOSITOR", split + 96, CY + 134, 2, 2, C_MUTED);
+    DrawTextCentered("BUILT BY GITHUB ACTIONS", split + 96, CY + 154, 2, 2, C_DIM);
+    DrawTextCentered("QEMU VERIFIED BUILD", split + 96, CY + 174, 2, 2, C_DIM);
+    DrawTextCentered("SINGLE PROCESS, DIRECT FRAMEBUFFER", split + 96, CY + CH - 40, 2, 2, C_DIM);
 }
 
 static void DrawScene(void)
 {
     GradientV(0, 0, WIDTH, HEIGHT, C_BG2, C_BG);
-    switch (g_screen) {
-        case SCREEN_NOTES: DrawNotesScreen(); break;
-        case SCREEN_CALC: DrawCalculatorScreen(); break;
-        case SCREEN_FILES: DrawFilesScreen(); break;
-        case SCREEN_CLOCK: DrawClockScreen(); break;
-        case SCREEN_SYSTEM: DrawSystemScreen(); break;
-        default: DrawHome(); break;
+    if (g_screen == SCREEN_HOME) {
+        DrawHome();
+    } else {
+        DrawWindowChrome(g_screen - 1);
+        switch (g_screen) {
+            case SCREEN_NOTES: DrawNotesScreen(); break;
+            case SCREEN_CALC: DrawCalculatorScreen(); break;
+            case SCREEN_FILES: DrawFilesScreen(); break;
+            case SCREEN_CLOCK: DrawClockScreen(); break;
+            case SCREEN_SYSTEM: DrawSystemScreen(); break;
+            default: break;
+        }
+    }
+    DrawTaskbar();
+    if (g_menuOpen) {
+        DrawStartMenu();
     }
     DrawStatusBar();
-    DrawDock();
 }
 
 /* ---------- overlays: the parts that move on their own ---------- */
@@ -2005,19 +2194,14 @@ static struct Rect HeaderClockRect(void)
     struct Rect r;
     r.w = TextWidth("00:00", 3, 4) + 22;
     r.x = WIDTH - MARGIN - r.w;
-    r.y = 12;
-    r.h = 24;
+    r.y = 6;
+    r.h = 22;
     return r;
 }
 
 static struct Rect ClockDigitalRect(void)
 {
-    struct Rect r;
-    r.w = TextWidth("00:00:00", 4, 4) + 8;
-    r.x = MARGIN + 216 - r.w / 2;
-    r.y = 266;
-    r.h = 32;
-    return r;
+    return ClockSecondsRect();
 }
 
 static struct Rect PointerRect(int x, int y)
@@ -2059,17 +2243,18 @@ static void DrawOverlays(void)
 {
     char line[32];
     ClockHmText(line, sizeof(line));
-    DrawTextRight(line, WIDTH - MARGIN, 13, 3, 4, C_TEXT);
-    FillCircle(WIDTH - MARGIN - TextWidth(line, 3, 4) - 14, 22, 3, C_ACCENT);
+    DrawTextRight(line, WIDTH - MARGIN, 7, 3, 4, C_TEXT);
+    FillCircle(WIDTH - MARGIN - TextWidth(line, 3, 4) - 14, 16, 3, C_ACCENT);
     if (g_screen == SCREEN_CLOCK) {
         time_t utc = RtcNow();
         struct tm lt;
+        struct Rect sec = ClockSecondsRect();
         if (utc == 0) {
             utc = time(NULL);
         }
         CairoNow(utc, &lt, NULL);
         snprintf(line, sizeof(line), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
-        DrawTextCentered(line, MARGIN + 216, 268, 4, 4, C_TEXT);
+        DrawTextCentered(line, sec.x + sec.w / 2, sec.y + 4, 4, 4, C_TEXT);
     }
     DrawPointer(g_ptrX, g_ptrY);
 }
@@ -2196,6 +2381,7 @@ static void OpenApp(int app)
     if (app < 0 || app >= APP_COUNT) {
         return;
     }
+    g_menuOpen = 0;
     if (app == 4) {
         SysInfoRefresh();
     } else if (app == 0) {
@@ -2210,6 +2396,23 @@ static void OpenApp(int app)
     snprintf(g_status, sizeof(g_status), "OPENED %s", kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: open %s\n", kAppNames[app]);
+}
+
+static void CloseWindow(void)
+{
+    int app = g_screen - 1;
+    g_screen = SCREEN_HOME;
+    g_selected = -1;
+    snprintf(g_status, sizeof(g_status), "CLOSED %s", kAppNames[app]);
+    g_fullDirty = 1;
+    printf("cybermode: close %s\n", kAppNames[app]);
+}
+
+static void ToggleStartMenu(void)
+{
+    g_menuOpen = g_menuOpen ? 0 : 1;
+    g_fullDirty = 1;
+    printf("cybermode: start menu %s\n", g_menuOpen ? "open" : "closed");
 }
 
 static void GoHome(void)
@@ -2227,13 +2430,26 @@ static void HandleClick(int x, int y)
     HitTest(x, y);
     kind = g_hitKind;
     index = g_hitIndex;
+    if (g_menuOpen && kind != HIT_MENU_ITEM && kind != HIT_START) {
+        g_menuOpen = 0;
+        g_fullDirty = 1;
+        printf("cybermode: start menu closed\n");
+        return;
+    }
     switch (kind) {
         case HIT_TILE:
-        case HIT_DOCK:
+        case HIT_TASKBAR_APP:
             OpenApp(index);
             break;
-        case HIT_BACK:
-            GoHome();
+        case HIT_START:
+            ToggleStartMenu();
+            break;
+        case HIT_MENU_ITEM:
+            OpenApp(index);
+            printf("cybermode: start menu picks %s\n", kAppNames[index]);
+            break;
+        case HIT_CLOSE:
+            CloseWindow();
             break;
         case HIT_CALC: {
             static const char *keys[4][4] = {
@@ -2275,12 +2491,14 @@ static void HandleKey(int code)
         return;
     }
     if (code == 1 || code == 158) {
-        if (g_screen == SCREEN_FILES && g_filePreviewOpen) {
+        if (g_menuOpen) {
+            ToggleStartMenu();
+        } else if (g_screen == SCREEN_FILES && g_filePreviewOpen) {
             g_filePreviewOpen = 0;
             g_fullDirty = 1;
             printf("cybermode: files list\n");
         } else if (g_screen != SCREEN_HOME) {
-            GoHome();
+            CloseWindow();
         }
         return;
     }
@@ -2451,6 +2669,7 @@ int main(void)
     RtcOpen();
     LoadNotes();
     SysInfoRefresh();
+    LogUiRects();
     pthread_create(&th, NULL, InputThread, NULL);
 
     prevPtrX = g_ptrX;

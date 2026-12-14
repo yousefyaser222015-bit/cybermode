@@ -6,17 +6,24 @@ from PIL import Image, ImageChops
 
 EXPECTED = (
     "01-desktop.png",
-    "02-calculator.png",
-    "03-calculator-result.png",
-    "04-notes.png",
-    "05-files.png",
-    "06-files-preview.png",
-    "07-files-dir.png",
-    "08-clock.png",
-    "09-system.png",
-    "10-notes-long.png",
-    "11-notes-big.png",
+    "02-startmenu.png",
+    "03-notes-long.png",
+    "04-notes-big.png",
+    "05-desktop-closed.png",
+    "06-calculator.png",
+    "07-calculator-result.png",
+    "08-files.png",
+    "09-files-preview.png",
+    "10-files-list.png",
+    "11-files-dir.png",
+    "12-clock.png",
+    "13-system.png",
+    "14-desktop-end.png",
 )
+
+# Frames that legitimately look like the desktop: they are the proof that a window
+# closed, so they must not be required to differ from it.
+DESKTOP_LIKE = {"01-desktop.png", "05-desktop-closed.png", "14-desktop-end.png"}
 
 
 def main(directory: str) -> int:
@@ -33,8 +40,10 @@ def main(directory: str) -> int:
             raise SystemExit(f"screenshot appears blank: {name}")
         images[name] = image
 
-    desktop = images[EXPECTED[0]]
-    for name, image in list(images.items())[1:]:
+    desktop = images["01-desktop.png"]
+    for name, image in images.items():
+        if name in DESKTOP_LIKE:
+            continue
         changed = ImageChops.difference(desktop, image).convert("L").point(lambda p: 255 if p > 20 else 0)
         changed_pixels = sum(changed.histogram()[1:])
         if changed_pixels < 2_000:

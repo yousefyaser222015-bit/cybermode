@@ -1,4 +1,31 @@
-# Cybermode Lite Desktop V8 — OpenHarmony ARM QEMU
+# Cybermode Lite Desktop V9 — OpenHarmony ARM QEMU
+
+This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
+
+## What changed in V9
+
+**You can leave an app with the pointer alone.** Until now the only way out of a screen was ESC, which is no use over VNC where there is no keyboard. Every window now has a red X button in its title bar, drawn by the app and hit-tested like any other control, with hover and press states. A second CLOSE control sits at the right of the window's hint strip. The QEMU test closes all five apps by clicking the X and fails the run unless the app prints its own `cybermode: close <NAME>` line, so the exit is proven on the board rather than assumed.
+
+**The desktop is now a window desktop.** The icon launcher is gone. What is there instead:
+
+- A taskbar along the bottom with a START button, a chip for the open app, a status message and the build label.
+- A START menu that lists the five apps with icons and subtitles, closes when you click outside it, and opens the app you pick.
+- A desktop with a shortcut column on the left, three quick-fact cards in the middle (system, display, input), the date, and a hint line.
+- Windows: drop shadow, rounded frame, title bar with app icon, name and tag, the close button, a recessed content panel, and a hint strip at the bottom.
+- Hover and press states on the calculator keys, the launcher items, the desktop shortcuts, the file rows and the taskbar chip; the equals key is accent-filled.
+
+**Motion.** Opening and closing a window changes the whole frame in one composed pass, and the pointer, the header clock and the clock app's seconds keep updating on their own without repainting anything else.
+
+**The Clock app got an analog face**: hour ticks, hour/minute/second hands driven by the PL031, and the digital readout with UTC, offset, DST state, time source and epoch beside it.
+
+## What this is not
+
+This is an ArkUI-inspired look drawn by the app itself, and it should not be read as ArkUI. There is no compositor, no widget toolkit, no layout engine and no GPU in this image. Windows are rectangles drawn in a single process: one window is on screen at a time, and there is no dragging, resizing, stacking or z-order. A real ArkUI port would need the OpenHarmony graphics stack this build deliberately leaves out.
+
+## What changed in V8
+
+**A note is no longer capped at 1 KB.** The Notes editor held its text in a 1024-byte buffer, so a note could not grow past about a kilobyte, and a longer `notes.txt` was silently cut when it loaded. The buffer is now 8 KB, and the QEMU test types past 1 KB, captures that frame (`04-notes-big.png`), and fails the run if the note does not pass 1100 bytes. The test also checks that Files reports exactly the byte count the editor saved, so the note is proven written and read back, not just held in memory.
+
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
 
@@ -34,6 +61,6 @@ This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, b
 
 ## Verification
 
-The GitHub Actions QEMU test boots the ARM image and drives it through the real input path: Calculator (`7 + 2 = 9`), Notes persistence (`HELLO`), a note long enough to overflow the panel, a note past 1 KB, Files list, Files text preview, entering a folder and coming back up, Clock, and System. It captures eleven 960×480 screenshots, verifies they are full-size, nonblank and visibly distinct, then captures three idle frames and checks that the display is not being repainted.
+The GitHub Actions QEMU test boots the ARM image and drives it with the pointer through the real input path: START, the launcher, Notes with a note long enough to overflow the panel and then past 1 KB, the title-bar X closing every window, Calculator `3 + 4 = 7` on the on-screen keys, Files list, the saved note's preview, the LIST button, entering and leaving a folder, Clock and System, then the keyboard path (key 5, ESC). Every tap is taken from the rectangle the app logs for itself, and every window close is proven by the app's own close line. It captures fourteen 960×480 screenshots, verifies they are full-size, nonblank and visibly distinct, then captures three idle frames and checks that the display is not being repainted.
 
-This is a single-process, full-screen desktop without overlapping windows or a compositor. It is designed for QEMU ARM emulation; physical ARM hardware and phone performance have not been benchmarked.
+This is a single-process desktop that draws one window at a time, with no compositor and no window manager. It is designed for QEMU ARM emulation; physical ARM hardware and phone performance have not been benchmarked.

@@ -68,6 +68,11 @@ static void Tap(double fx, double fy)
     HandleClick(x, y);
 }
 
+static void TapPx(int x, int y)
+{
+    Tap((double)x / (double)WIDTH, (double)y / (double)HEIGHT);
+}
+
 static void Press(int code)
 {
     printf("  key %d\n", code);
@@ -103,6 +108,7 @@ int main(int argc, char **argv)
     RtcOpen();
     LoadNotes();
     printf("notes loaded: %lu bytes\n", (unsigned long)g_notesLen);
+    LogUiRects();
 
     if (argc > 1 && strcmp(argv[1], "hit") == 0) {
         int x = atoi(argv[2]);
@@ -118,43 +124,93 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    /* the CI interaction sequence, against the same code the image runs */
+    /* the CI interaction sequence, against the same code the image runs.
+     * Taps are computed from the layout rects, so the harness follows the UI. */
     g_screen = SCREEN_HOME;
     g_ptrX = 480;
     g_ptrY = 300;
-    g_ptrX = 294;
-    g_ptrY = 190;
-    HitTest(g_ptrX, g_ptrY);
     Shot(dir, "01-desktop");
-    g_ptrX = 480;
-    g_ptrY = 300;
-    HitTest(g_ptrX, g_ptrY);
-    Tap(0.30677, 0.39688);
-    Shot(dir, "02-calculator");
-    Tap(0.15052, 0.36771);
-    Tap(0.85052, 0.74271);
-    Tap(0.38385, 0.61771);
-    Tap(0.61719, 0.74271);
-    printf("  calculator display: %s\n", g_calcDisplay);
-    Shot(dir, "03-calculator-result");
-    Press(1);
-    Press(2);
+
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    Shot(dir, "02-startmenu");
+
+    TapPx(MenuItemRect(0).x + MenuItemRect(0).w / 2, MenuItemRect(0).y + MenuItemRect(0).h / 2);
+    printf("  screen after menu pick: %d\n", g_screen);
+    Press(28);
     Type("HELLO");
-    printf("  notes now %lu bytes\n", (unsigned long)g_notesLen);
-    Shot(dir, "04-notes");
-    Press(1);
-    Tap(0.50052, 0.39688);
-    Shot(dir, "05-files");
-    Tap(0.49635, 0.33021);
+    {
+        int i;
+        for (i = 1; i <= 14; i++) {
+            char line[16];
+            Press(28);
+            snprintf(line, sizeof(line), "LINE%02dOK", i);
+            Type(line);
+        }
+    }
+    Shot(dir, "03-notes-long");
+
+    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+    printf("  screen after close: %d\n", g_screen);
+    Shot(dir, "04-desktop-closed");
+
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    TapPx(MenuItemRect(1).x + MenuItemRect(1).w / 2, MenuItemRect(1).y + MenuItemRect(1).h / 2);
+    Shot(dir, "05-calculator");
+    TapPx(CalcKeyRect(0, 0).x + 100, CalcKeyRect(0, 0).y + 20);
+    TapPx(CalcKeyRect(3, 3).x + 100, CalcKeyRect(3, 3).y + 20);
+    TapPx(CalcKeyRect(1, 1).x + 100, CalcKeyRect(1, 1).y + 20);
+    TapPx(CalcKeyRect(3, 2).x + 100, CalcKeyRect(3, 2).y + 20);
+    printf("  calculator display: %s\n", g_calcDisplay);
+    Shot(dir, "06-calculator-result");
+    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    TapPx(MenuItemRect(2).x + MenuItemRect(2).w / 2, MenuItemRect(2).y + MenuItemRect(2).h / 2);
+    Shot(dir, "07-files");
+    {
+        int row = -1;
+        int i;
+        for (i = 0; i < g_fileCount; i++) {
+            if (strcmp(g_fileNames[i], "notes.txt") == 0) {
+                row = i;
+            }
+        }
+        if (row >= 0) {
+            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+        }
+    }
     printf("  preview open=%d name=%s len=%lu\n", g_filePreviewOpen, g_filePreviewName,
            (unsigned long)g_filePreviewLen);
-    Shot(dir, "06-files-preview");
-    Tap(0.90260, 0.17813);
-    Press(1);
-    Press(5);
-    Shot(dir, "07-clock");
-    Press(1);
-    Press(6);
-    Shot(dir, "08-system");
+    Shot(dir, "08-files-preview");
+    TapPx(ListButtonRect().x + ListButtonRect().w / 2, ListButtonRect().y + ListButtonRect().h / 2);
+    Shot(dir, "09-files-list");
+    {
+        int row = -1;
+        int i;
+        for (i = 0; i < g_fileCount; i++) {
+            if (g_fileTypes[i] == 'D') {
+                row = i;
+                break;
+            }
+        }
+        if (row >= 0) {
+            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+            Shot(dir, "10-files-dir");
+            TapPx(FileRowRect(0).x + 100, FileRowRect(0).y + 14);
+        }
+    }
+    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    TapPx(MenuItemRect(3).x + MenuItemRect(3).w / 2, MenuItemRect(3).y + MenuItemRect(3).h / 2);
+    Shot(dir, "11-clock");
+    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    TapPx(MenuItemRect(4).x + MenuItemRect(4).w / 2, MenuItemRect(4).y + MenuItemRect(4).h / 2);
+    Shot(dir, "12-system");
+    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+    printf("  screen at end: %d\n", g_screen);
+    Shot(dir, "13-desktop-end");
     return 0;
 }
