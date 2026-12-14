@@ -111,6 +111,24 @@ if [[ "${NOTE_LINES:-0}" -lt 14 ]]; then
 fi
 echo "long note has $NOTE_LINES wrapped lines"
 
+# Keep going until the note is past 1 KB. The editor buffer used to stop at 1024 bytes,
+# so this is the case that proves a note is no longer capped there.
+for i in $(seq 1 120); do
+  act type "LINE$(printf %03d "$i")OK"
+  act key ret
+done
+sleep 5
+shot 11-notes-big.png
+BIG_BYTES=$(tr -d '\r' < "$LOG" | awk '/cybermode: notes saved/ {v=$4} END {print v+0}')
+BIG_LINES=$(tr -d '\r' < "$LOG" | awk '/cybermode: notes saved/ {v=$6} END {print v+0}')
+if [[ "${BIG_BYTES:-0}" -le 1100 ]]; then
+  echo "the note stopped at ${BIG_BYTES:-0} bytes, it has to pass 1 KB"
+  tr -d '\r' < "$LOG" | grep 'notes saved' | tail -5 || true
+  exit 1
+fi
+echo "long note is $BIG_BYTES bytes over $BIG_LINES wrapped lines"
+NOTE_BYTES=$BIG_BYTES
+
 act key esc
 act tap 0.50052 0.39688
 sleep 1

@@ -77,7 +77,7 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 
 ## Releases
 
-- Latest UI build: release `ohos-small-arm-v7` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`).
+- Latest UI build: release `ohos-small-arm-v8` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`).
 - Icon desktop with the first Files browser: release `ohos-small-arm-v4`.
 - Earlier baseline: release `ohos-small-arm-v3`, and `ohos-small-arm-v1` for the pre-app build.
 
