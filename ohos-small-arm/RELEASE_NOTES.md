@@ -1,8 +1,8 @@
-# Cybermode Lite Desktop V4 — OpenHarmony ARM QEMU
+# Cybermode Lite Desktop V5 — OpenHarmony ARM QEMU
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
 
-## What changed in V4
+## What changed in V5
 
 **A real icon interface.** The desktop is now a launcher of five drawn app icons — Notes, Calculator, Files, Clock, System — with a status bar, a quick-facts strip and a dock that highlights the open app. Each app screen has a title bar, a framed content panel and a hint line. Every icon and glyph is drawn from primitives, so the build still carries no image assets and no font.
 

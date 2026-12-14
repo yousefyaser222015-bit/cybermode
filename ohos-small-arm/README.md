@@ -77,7 +77,8 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 
 ## Releases
 
-- Latest UI build: release `ohos-small-arm-v4` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`).
+- Latest UI build: release `ohos-small-arm-v5` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`).
+- Icon desktop with the first Files browser: release `ohos-small-arm-v4`.
 - Earlier baseline: release `ohos-small-arm-v3`, and `ohos-small-arm-v1` for the pre-app build.
 
 Filenames in the release are `OHOS_Image.bin`, `smallmmc.img.xz` and `SHA256SUMS`. After `unzip` and `xz -d smallmmc.img.xz` you boot with `-bios OHOS_Image.bin` and `-drive file=smallmmc.img`. Older builds were published as `cybermode-ohos-small-arm-v2.bin`; that name is not part of the current release and QEMU will fail with `Could not find ROM image` if it is passed to `-bios`.
