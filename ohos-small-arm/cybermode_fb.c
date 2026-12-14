@@ -2219,6 +2219,7 @@ int main(void)
             time_t utc = RtcNow();
             struct tm lt;
             int minute;
+            char sec[16];
             if (utc == 0) {
                 utc = time(NULL);
             }
@@ -2228,11 +2229,11 @@ int main(void)
                 prevMinute = minute;
                 g_fullDirty = 1;
             }
-            snprintf(lastSec, sizeof(lastSec), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
-            if (strcmp(lastSec, hm) != 0) {
+            snprintf(sec, sizeof(sec), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
+            if (strcmp(sec, lastSec) != 0) {
+                snprintf(lastSec, sizeof(lastSec), "%s", sec);
                 MarkDirtyRect(ClockDigitalRect());
             }
-            snprintf(hm, sizeof(hm), "%s", lastSec);
         }
         RenderFrame();
         tick++;

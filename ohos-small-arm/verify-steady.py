@@ -6,10 +6,10 @@ it flicker: QEMU samples the framebuffer while the app is still drawing into it.
 build composes off-screen and only republishes rectangles that changed, so with no
 input the screen must not be repainted at all.
 
-The check reads the app's own redraw counters from the serial log and compares
-consecutive VNC frames captured with no input:
-  * no full-frame redraw may happen across a fresh status line
-  * consecutive frames must be identical, except the header clock
+The check uses the app's own redraw counters, read from the serial log. Both readings
+come from status lines that appear after the check starts, so a transition that was
+still in flight when the check began cannot be mistaken for an idle repaint. Then it
+compares consecutive VNC frames captured with no input.
 """
 import sys
 import time
@@ -32,18 +32,36 @@ def status_lines(log_path):
     return lines
 
 
-def full_count(lines):
-    if not lines:
-        return None
-    return int(lines[-1].split("full=")[1].split()[0])
+def counters(line):
+    full = int(line.split("full=")[1].split()[0])
+    partial = int(line.split("partial=")[1].split()[0])
+    return full, partial
+
+
+def next_status(log_path, previous_count, timeout):
+    """Wait for a status line newer than previous_count and return it."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        lines = status_lines(log_path)
+        if len(lines) > previous_count:
+            return lines, lines[-1]
+        time.sleep(1)
+    return status_lines(log_path), None
 
 
 def main(log_path, out_dir, port="5920"):
     out = Path(out_dir)
-    before_lines = status_lines(log_path)
-    before = full_count(before_lines)
-    if before is None:
+    lines = status_lines(log_path)
+    if not lines:
         raise SystemExit("no redraw counters in the serial log yet")
+
+    # let the last interaction settle, then take a reading from a fresh line
+    time.sleep(1.5)
+    lines, line = next_status(log_path, len(lines), 30)
+    if line is None:
+        raise SystemExit("the app did not print a status line while settling")
+    before_full, before_partial = counters(line)
+    print("idle baseline: full=%d partial=%d" % (before_full, before_partial))
 
     frames = []
     for i in range(3):
@@ -61,17 +79,19 @@ def main(log_path, out_dir, port="5920"):
         if not inside_clock:
             raise SystemExit("display changed while idle in %r" % (box,))
 
-    after = before
-    deadline = time.time() + 20
-    while time.time() < deadline:
-        lines = status_lines(log_path)
-        if len(lines) > len(before_lines):
-            after = full_count(lines)
-            break
-        time.sleep(1)
-    if after != before:
-        raise SystemExit("full-frame redraws while idle: %s -> %s" % (before, after))
-    print("steady state verified: %s full redraws, nothing repainted while idle" % after)
+    lines, line = next_status(log_path, len(lines), 45)
+    if line is None:
+        raise SystemExit("the app stopped printing status lines")
+    after_full, after_partial = counters(line)
+    print("idle after %d frames: full=%d partial=%d" % (len(frames), after_full, after_partial))
+    if after_full != before_full:
+        raise SystemExit("full-frame redraws while idle: %d -> %d" % (before_full, after_full))
+    # one partial repaint is allowed: the header clock redraws itself when the minute
+    # changes, which is exactly the small rectangle the frame check also tolerates.
+    if after_partial - before_partial > 1:
+        raise SystemExit("repeated repaints while idle: partial %d -> %d"
+                         % (before_partial, after_partial))
+    print("steady state verified: nothing repainted while idle")
     return 0
 
 
