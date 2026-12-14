@@ -91,6 +91,25 @@ act key 1
 act type HELLO
 sleep 3
 shot 04-notes.png
+
+# Keep typing until the note is longer than the panel. The Notes screen has to follow
+# the tail of the text instead of dropping the lines that no longer fit, so the frame
+# and the line count in the log both have to move.
+act key ret
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+  act type "LINE$(printf %02d "$i")OK"
+  act key ret
+done
+sleep 3
+shot 10-notes-long.png
+NOTE_LINES=$(tr -d '\r' < "$LOG" | awk '/cybermode: notes saved/ {v=$6} END {print v+0}')
+if [[ "${NOTE_LINES:-0}" -lt 14 ]]; then
+  echo "the long note did not reach 14 lines (saw ${NOTE_LINES:-0})"
+  tr -d '\r' < "$LOG" | grep 'notes saved' | tail -5 || true
+  exit 1
+fi
+echo "long note has $NOTE_LINES wrapped lines"
+
 act key esc
 act tap 0.50052 0.39688
 sleep 1

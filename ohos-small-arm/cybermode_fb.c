@@ -888,6 +888,8 @@ static void LoadNotes(void)
     fclose(f);
 }
 
+static int NotesLineCount(void);
+
 static void SaveNotes(void)
 {
     FILE *f = fopen(NOTES_PATH, "w");
@@ -900,7 +902,8 @@ static void SaveNotes(void)
     }
     fclose(f);
     snprintf(g_status, sizeof(g_status), "NOTES SAVED %u BYTES", (unsigned)g_notesLen);
-    printf("cybermode: notes saved %lu bytes\n", (unsigned long)g_notesLen);
+    printf("cybermode: notes saved %lu bytes %d lines\n", (unsigned long)g_notesLen,
+           NotesLineCount());
 }
 
 static void NoteAdd(char c)
@@ -1448,7 +1451,7 @@ static void DrawDock(void)
     DrawText(g_screen == SCREEN_HOME ? "PICK AN APP" : "ESC OR BACK RETURNS HOME", 328,
              DOCK_Y + 12, 2, 3, C_MUTED);
     DrawText(g_status, 328, DOCK_Y + 32, 2, 3, C_ACCENT_D);
-    DrawTextRight("V6 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
+    DrawTextRight("V7 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
     DrawTextRight(line, WIDTH - MARGIN, DOCK_Y + 33, 2, 3, C_DIM);
 }
 
@@ -1683,6 +1686,32 @@ static void DrawSmallFileIcon(int x, int y, char kind, uint32_t ink, uint32_t ho
     }
 }
 
+/* wrapped line count of the open text preview, using the preview's own width */
+static int FilesPreviewLineCount(void)
+{
+    size_t i = 0;
+    int n = 0;
+    int total = 0;
+    while (i < g_filePreviewLen) {
+        char c = g_filePreview[i++];
+        if (c == '\r') {
+            continue;
+        }
+        if (c == '\n' || n >= 74) {
+            total++;
+            n = 0;
+            if (c == '\n') {
+                continue;
+            }
+        }
+        n++;
+    }
+    if (n > 0) {
+        total++;
+    }
+    return total;
+}
+
 static void DrawFilesScreen(void)
 {
     int row = 0;
@@ -1730,7 +1759,8 @@ static void DrawFilesScreen(void)
                 DrawText("PREVIEW TRUNCATED AT 2KB", MARGIN + 20, 366, 2, 2, C_MUTED);
             }
         }
-        snprintf(line, sizeof(line), "%u BYTES READ ONLY", (unsigned)g_filePreviewLen);
+        snprintf(line, sizeof(line), "%d LINES  %u BYTES READ ONLY", FilesPreviewLineCount(),
+                 (unsigned)g_filePreviewLen);
         DrawTextRight(line, WIDTH - MARGIN - 20, 372, 2, 2, C_DIM);
         DrawTextCentered("TEXT PREVIEW - MAXIMUM 2KB", WIDTH / 2, 400, 2, 3, C_DIM);
         return;
@@ -1917,7 +1947,7 @@ static void DrawSystemScreen(void)
     }
     FillRect(676, 88, 1, 240, C_EDGE);
     DrawAppIcon(4, 736, 92, 104, C_ACCENT_D, C_PANEL);
-    DrawTextCentered("CYBERMODE V6", 788, 210, 2, 3, C_TEXT);
+    DrawTextCentered("CYBERMODE V7", 788, 210, 2, 3, C_TEXT);
     DrawTextCentered("5 APPS - NO COMPOSITOR", 788, 232, 2, 2, C_MUTED);
     DrawTextCentered("BUILT BY GITHUB ACTIONS", 788, 252, 2, 2, C_DIM);
     DrawTextCentered("QEMU VERIFIED BUILD", 788, 272, 2, 2, C_DIM);
