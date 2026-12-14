@@ -398,6 +398,56 @@ static char g_status[40] = "READY";
 /* set whenever the whole frame has to be composed again */
 static int g_fullDirty = 1;
 
+/* live system facts for the System page, read from /proc when the page is opened */
+static unsigned long g_memTotalKb;
+static unsigned long g_memFreeKb;
+static unsigned long g_uptimeSec;
+static int g_memOk;
+static int g_uptimeOk;
+
+static void SysInfoRefresh(void)
+{
+    FILE *f;
+    char line[128];
+    unsigned long total = 0;
+    unsigned long avail = 0;
+    unsigned long freeKb = 0;
+
+    g_memOk = 0;
+    f = fopen("/proc/meminfo", "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f) != NULL) {
+            unsigned long kb;
+            if (sscanf(line, "MemTotal: %lu", &kb) == 1) {
+                total = kb;
+            } else if (sscanf(line, "MemAvailable: %lu", &kb) == 1) {
+                avail = kb;
+            } else if (sscanf(line, "MemFree: %lu", &kb) == 1) {
+                freeKb = kb;
+            }
+        }
+        fclose(f);
+        if (total > 0) {
+            g_memTotalKb = total;
+            g_memFreeKb = avail > 0 ? avail : freeKb;
+            g_memOk = 1;
+        }
+    }
+
+    g_uptimeOk = 0;
+    f = fopen("/proc/uptime", "r");
+    if (f) {
+        double up = 0.0;
+        if (fscanf(f, "%lf", &up) == 1 && up >= 0.0) {
+            g_uptimeSec = (unsigned long)up;
+            g_uptimeOk = 1;
+        }
+        fclose(f);
+    }
+    printf("cybermode: sysinfo mem %d %lu/%lu kB uptime %d %lu s\n", g_memOk, g_memFreeKb,
+           g_memTotalKb, g_uptimeOk, g_uptimeSec);
+}
+
 struct Glyph {
     char c;
     uint8_t rows[7];
@@ -1758,21 +1808,42 @@ static void DrawClockScreen(void)
 
 static void DrawSystemScreen(void)
 {
-    static const char *labels[8] = {
-        "OPERATING SYSTEM", "KERNEL", "BOARD", "PROCESSOR",
-        "MEMORY", "DISPLAY", "FRAMEBUFFER", "INPUT"
+    static const char *labels[9] = {
+        "OPERATING SYSTEM", "KERNEL", "BOARD", "PROCESSOR", "MEMORY",
+        "DISPLAY", "FRAMEBUFFER", "INPUT", "UPTIME"
     };
-    static const char *values[8] = {
-        "OPENHARMONY 5.0.3 SMALL", "LITEOS-A 3.0", "QEMU ARM VIRT", "CORTEX-A7 X 1",
-        "1 GB", "960 X 480 X 32", "DIRECT MMAP /DEV/FB0", "VIRTIO TABLET + KEYBOARD"
-    };
+    char mem[32];
+    char up[32];
+    const char *values[9];
     int i;
+
+    if (g_memOk) {
+        snprintf(mem, sizeof(mem), "%lu FREE OF %lu MB", g_memFreeKb / 1024, g_memTotalKb / 1024);
+    } else {
+        snprintf(mem, sizeof(mem), "1 GB");
+    }
+    if (g_uptimeOk) {
+        snprintf(up, sizeof(up), "%lu H %02lu MIN", g_uptimeSec / 3600, (g_uptimeSec / 60) % 60);
+    } else {
+        snprintf(up, sizeof(up), "UNKNOWN");
+    }
+
+    values[0] = "OPENHARMONY 5.0.3 SMALL";
+    values[1] = "LITEOS-A 3.0";
+    values[2] = "QEMU ARM VIRT";
+    values[3] = "CORTEX-A7 X 1";
+    values[4] = mem;
+    values[5] = "960 X 480 X 32";
+    values[6] = "DIRECT MMAP /DEV/FB0";
+    values[7] = "VIRTIO TABLET + KEYBOARD";
+    values[8] = up;
+
     Panel(MARGIN, 60, WIDTH - 2 * MARGIN, 332, 12, C_PANEL, C_EDGE);
-    for (i = 0; i < 8; i++) {
-        int y = 84 + i * 34;
+    for (i = 0; i < 9; i++) {
+        int y = 82 + i * 34;
         DrawText(labels[i], MARGIN + 24, y, 2, 2, C_MUTED);
         DrawText(values[i], MARGIN + 300, y, 2, 2, i == 0 ? C_ACCENT : C_TEXT);
-        if (i < 7) {
+        if (i < 8) {
             FillRect(MARGIN + 24, y + 22, 600, 1, C_EDGE);
         }
     }
@@ -2014,7 +2085,9 @@ static void OpenApp(int app)
     if (app < 0 || app >= APP_COUNT) {
         return;
     }
-    if (app == 0) {
+    if (app == 4) {
+        SysInfoRefresh();
+    } else if (app == 0) {
         LoadNotes();
     } else if (app == 2) {
         LoadNotes();
@@ -2266,6 +2339,7 @@ int main(void)
 
     RtcOpen();
     LoadNotes();
+    SysInfoRefresh();
     pthread_create(&th, NULL, InputThread, NULL);
 
     prevPtrX = g_ptrX;
