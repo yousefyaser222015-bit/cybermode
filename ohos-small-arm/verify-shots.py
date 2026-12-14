@@ -11,8 +11,9 @@ EXPECTED = (
     "04-notes.png",
     "05-files.png",
     "06-files-preview.png",
-    "07-clock.png",
-    "08-system.png",
+    "07-files-dir.png",
+    "08-clock.png",
+    "09-system.png",
 )
 
 

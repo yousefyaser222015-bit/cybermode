@@ -112,14 +112,29 @@ sleep 1
 shot 06-files-preview.png
 act tap 0.90260 0.17813
 sleep 1
+
+# Open the log directory from the list, then walk back up with "..".
+DIRROW=$(tr -d '\r' < "$LOG" | awk '/cybermode: files row/ && $5 == "dir" && tolower($NF) == "log" {print $4}' | tail -1)
+if [[ -z "$DIRROW" ]]; then
+  echo "no log directory in the Files list"
+  grep 'cybermode: files row' "$LOG" || true
+  exit 1
+fi
+DIRY=$(python3 -c "print(round((108 + int('$DIRROW') * 34 + 16 + 0.5) / 480, 5))")
+echo "log directory is row $DIRROW, tapping 0.49635 $DIRY"
+act tap 0.49635 "$DIRY"
+sleep 1
+shot 07-files-dir.png
+act tap 0.49635 0.25938
+sleep 1
 act key esc
 act key 4
 sleep 1
-shot 07-clock.png
+shot 08-clock.png
 act key esc
 act key 5
 sleep 1
-shot 08-system.png
+shot 09-system.png
 
 for marker in \
   'cybermode: open CALC' \
@@ -129,6 +144,8 @@ for marker in \
   'cybermode: open FILES' \
   'cybermode: files notes bytes 5' \
   'cybermode: files preview notes.txt bytes 5' \
+  'cybermode: files enter /storage/data/log' \
+  'cybermode: files up to /storage/data' \
   'cybermode: key opens CLOCK' \
   'cybermode: key opens SYSTEM'; do
   grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }

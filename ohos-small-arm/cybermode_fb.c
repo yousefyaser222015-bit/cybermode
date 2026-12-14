@@ -395,6 +395,9 @@ static int g_hitIndex = -1;
 /* last thing the desktop did, shown in the dock */
 static char g_status[40] = "READY";
 
+/* set whenever the whole frame has to be composed again */
+static int g_fullDirty = 1;
+
 struct Glyph {
     char c;
     uint8_t rows[7];
@@ -1040,61 +1043,110 @@ static void AppKey(int code)
         }
     }
 }
+/* Files: browse the storage partition. Directories open, ".." goes up, files
+ * preview up to 2 KB of text. */
+static char g_dir[96] = STORAGE_DIR;
+static unsigned g_fileSizes[9];
+
+static int AtRoot(void)
+{
+    return strcmp(g_dir, STORAGE_DIR) == 0;
+}
+
+static void DirUp(void)
+{
+    int n = (int)strlen(g_dir);
+    while (n > 0 && g_dir[n - 1] == '/') {
+        n--;
+    }
+    while (n > 0 && g_dir[n - 1] != '/') {
+        n--;
+    }
+    if (n > 0) {
+        n--;
+    }
+    if (n < (int)strlen(STORAGE_DIR)) {
+        snprintf(g_dir, sizeof(g_dir), "%s", STORAGE_DIR);
+        return;
+    }
+    g_dir[n] = '\0';
+}
+
 /* Directories first, then files, each alphabetically: the list order must not
- * depend on the order the filesystem happens to return entries in. */
+ * depend on the order the filesystem happens to return entries in. A leading ".."
+ * stays at the top. */
 static void SortFiles(void)
 {
+    int first = (g_fileCount > 0 && g_fileTypes[0] == 'U') ? 1 : 0;
     int i;
-    for (i = 1; i < g_fileCount; i++) {
+    for (i = first + 1; i < g_fileCount; i++) {
         char name[56];
         char type = g_fileTypes[i];
+        unsigned size = g_fileSizes[i];
         int j = i - 1;
         snprintf(name, sizeof(name), "%s", g_fileNames[i]);
-        while (j >= 0 && ((g_fileTypes[j] != 'D' && type == 'D') ||
-                          (g_fileTypes[j] == type && strcmp(g_fileNames[j], name) > 0))) {
+        while (j >= first && ((g_fileTypes[j] != 'D' && type == 'D') ||
+                              (g_fileTypes[j] == type && strcmp(g_fileNames[j], name) > 0))) {
             snprintf(g_fileNames[j + 1], sizeof(g_fileNames[j + 1]), "%s", g_fileNames[j]);
             g_fileTypes[j + 1] = g_fileTypes[j];
+            g_fileSizes[j + 1] = g_fileSizes[j];
             j--;
         }
         snprintf(g_fileNames[j + 1], sizeof(g_fileNames[j + 1]), "%s", name);
         g_fileTypes[j + 1] = type;
+        g_fileSizes[j + 1] = size;
     }
 }
 
 static void LoadFiles(void)
 {
-    DIR *dir = opendir(STORAGE_DIR);
+    DIR *dir = opendir(g_dir);
     int i;
     struct dirent *entry;
-    char path[80];
+    char path[160];
     struct stat st;
     g_fileCount = 0;
     g_filesAvailable = (dir != NULL);
     if (dir == NULL) {
+        printf("cybermode: files cannot open %s\n", g_dir);
         return;
+    }
+    if (!AtRoot()) {
+        snprintf(g_fileNames[0], sizeof(g_fileNames[0]), "..");
+        g_fileTypes[0] = 'U';
+        g_fileSizes[0] = 0;
+        g_fileCount = 1;
     }
     while ((entry = readdir(dir)) != NULL && g_fileCount < 9) {
         if (entry->d_name[0] == '.') {
             continue;
         }
-        snprintf(g_fileNames[g_fileCount], sizeof(g_fileNames[g_fileCount]), "%.55s", entry->d_name);
-        snprintf(path, sizeof(path), STORAGE_DIR "/%.55s", g_fileNames[g_fileCount]);
-        g_fileTypes[g_fileCount] = (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 'D' : 'F';
+        snprintf(g_fileNames[g_fileCount], sizeof(g_fileNames[g_fileCount]), "%.55s",
+                 entry->d_name);
+        snprintf(path, sizeof(path), "%s/%.55s", g_dir, g_fileNames[g_fileCount]);
+        g_fileSizes[g_fileCount] = 0;
+        if (stat(path, &st) == 0) {
+            g_fileTypes[g_fileCount] = S_ISDIR(st.st_mode) ? 'D' : 'F';
+            g_fileSizes[g_fileCount] = S_ISDIR(st.st_mode) ? 0 : (unsigned)st.st_size;
+        } else {
+            g_fileTypes[g_fileCount] = 'F';
+        }
         g_fileCount++;
     }
     closedir(dir);
     SortFiles();
-    /* Report the rows the screen will show: the QEMU test taps a row by index,
-     * so the order has to be visible in the serial log, not guessed. */
+    /* Report the rows the screen shows: the QEMU test taps a row by index, so the
+     * order has to be in the serial log, not guessed. */
     for (i = 0; i < g_fileCount; i++) {
-        printf("cybermode: files row %d %s %s\n", i, g_fileTypes[i] == 'D' ? "dir" : "file",
+        printf("cybermode: files row %d %s %s\n", i,
+               g_fileTypes[i] == 'D' ? "dir" : (g_fileTypes[i] == 'U' ? "up" : "file"),
                g_fileNames[i]);
     }
 }
 
 static void OpenFilePreview(int index)
 {
-    char path[80];
+    char path[160];
     int fd;
     ssize_t n;
 
@@ -1102,7 +1154,7 @@ static void OpenFilePreview(int index)
         return;
     }
     snprintf(g_filePreviewName, sizeof(g_filePreviewName), "%s", g_fileNames[index]);
-    snprintf(path, sizeof(path), STORAGE_DIR "/%.55s", g_filePreviewName);
+    snprintf(path, sizeof(path), "%s/%.55s", g_dir, g_filePreviewName);
     g_filePreviewError = 0;
     fd = open(path, O_RDONLY, 0);
     if (fd < 0) {
@@ -1131,6 +1183,28 @@ static void OpenFilePreview(int index)
     }
 }
 
+/* Enter a directory, or go up with "..". */
+static void EnterDir(int index)
+{
+    if (index < 0 || index >= g_fileCount) {
+        return;
+    }
+    if (g_fileTypes[index] == 'U') {
+        DirUp();
+        printf("cybermode: files up to %s\n", g_dir);
+    } else {
+        char next[96];
+        snprintf(next, sizeof(next), "%s/%s", g_dir, g_fileNames[index]);
+        if (strlen(next) >= sizeof(g_dir)) {
+            return;
+        }
+        snprintf(g_dir, sizeof(g_dir), "%s", next);
+        printf("cybermode: files enter %s\n", g_dir);
+    }
+    LoadFiles();
+    snprintf(g_status, sizeof(g_status), "DIR %s", AtRoot() ? "STORAGE" : g_dir + strlen(STORAGE_DIR) + 1);
+    g_fullDirty = 1;
+}
 /* ---------- layout ---------- */
 
 #define MARGIN 24
@@ -1475,9 +1549,15 @@ static void DrawCalculatorScreen(void)
     DrawTextCentered("CLICK THE KEYS OR TYPE NUMBERS AND OPERATORS", WIDTH / 2, 400, 2, 3, C_DIM);
 }
 
-static void DrawSmallFileIcon(int x, int y, int dir, uint32_t ink, uint32_t hole)
+static void DrawSmallFileIcon(int x, int y, char kind, uint32_t ink, uint32_t hole)
 {
-    if (dir) {
+    if (kind == 'U') {
+        ThickLine(x + 10, y + 15, x + 10, y + 3, 3, ink);
+        ThickLine(x + 10, y + 3, x + 4, y + 9, 3, ink);
+        ThickLine(x + 10, y + 3, x + 16, y + 9, 3, ink);
+        return;
+    }
+    if (kind == 'D') {
         FillRoundRect(x, y + 5, 20, 13, 3, ink);
         FillRoundRect(x, y + 1, 9, 6, 2, ink);
         FillRect(x + 4, y + 9, 12, 2, hole);
@@ -1541,7 +1621,15 @@ static void DrawFilesScreen(void)
         DrawTextCentered("TEXT PREVIEW - MAXIMUM 2KB", WIDTH / 2, 400, 2, 3, C_DIM);
         return;
     }
-    DrawText("/STORAGE/DATA", MARGIN + 20, 74, 2, 2, C_ACCENT);
+    {
+        const char *shown = g_dir;
+        size_t len = strlen(g_dir);
+        while (TextWidth(shown, 2, 2) > 620 && len > 12) {
+            shown++;
+            len--;
+        }
+        DrawText(shown, MARGIN + 20, 74, 2, 2, C_ACCENT);
+    }
     snprintf(line, sizeof(line), "%d ITEMS", g_fileCount);
     DrawTextRight(line, WIDTH - MARGIN - 20, 74, 2, 2, C_MUTED);
     FillRect(MARGIN + 16, 102, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
@@ -1555,12 +1643,16 @@ static void DrawFilesScreen(void)
         if (hot) {
             FillRoundRect(r.x, r.y, r.w, r.h, 6, C_TILE_HI);
         }
-        DrawSmallFileIcon(r.x + 10, r.y + 6, g_fileTypes[row] == 'D', hot ? C_ACCENT : C_TEXT,
+        DrawSmallFileIcon(r.x + 10, r.y + 6, g_fileTypes[row], hot ? C_ACCENT : C_TEXT,
                           hot ? C_TILE_HI : C_PANEL);
         snprintf(line, sizeof(line), "%.60s", g_fileNames[row]);
         DrawText(line, r.x + 40, r.y + 9, 2, 2, hot ? C_ACCENT : C_TEXT);
-        DrawTextRight(g_fileTypes[row] == 'D' ? "DIR" : "FILE", r.x + r.w - 12, r.y + 9, 2, 2,
-                      C_MUTED);
+        if (g_fileTypes[row] == 'D') {
+            DrawTextRight("DIR", r.x + r.w - 12, r.y + 9, 2, 2, C_MUTED);
+        } else if (g_fileTypes[row] == 'F') {
+            snprintf(line, sizeof(line), "%u B", g_fileSizes[row]);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 9, 2, 2, C_MUTED);
+        }
         row++;
     }
     if (row == 0) {
@@ -1569,7 +1661,8 @@ static void DrawFilesScreen(void)
     FillRect(MARGIN + 16, 356, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
     DrawText("TEXT PREVIEW UP TO 2KB", MARGIN + 20, 366, 2, 2, C_DIM);
     DrawTextRight("STORAGE READY", WIDTH - MARGIN - 20, 366, 2, 2, C_ACCENT_D);
-    DrawTextCentered("CLICK A FILE TO PREVIEW ITS TEXT", WIDTH / 2, 400, 2, 3, C_DIM);
+    DrawTextCentered("CLICK A FOLDER TO OPEN IT, A FILE TO PREVIEW IT", WIDTH / 2, 400, 2, 3,
+                     C_DIM);
 }
 
 static const int kCos30[12] = {100, 87, 50, 0, -50, -87, -100, -87, -50, 0, 50, 87};
@@ -1805,7 +1898,6 @@ static void DrawOverlays(void)
 
 static struct Rect g_dirty[MAX_DIRTY];
 static int g_dirtyCount = 0;
-static int g_fullDirty = 1;
 static unsigned long g_statFull = 0;
 static unsigned long g_statPartial = 0;
 static unsigned long g_statRects = 0;
@@ -1972,12 +2064,12 @@ static void HandleClick(int x, int y)
         }
         case HIT_FILE:
             if (index >= 0 && index < g_fileCount) {
-                if (g_fileTypes[index] == 'D') {
-                    printf("cybermode: files directory %s\n", g_fileNames[index]);
-                } else {
+                if (g_fileTypes[index] == 'F') {
                     OpenFilePreview(index);
+                    g_fullDirty = 1;
+                } else {
+                    EnterDir(index);
                 }
-                g_fullDirty = 1;
             }
             break;
         case HIT_LIST:
