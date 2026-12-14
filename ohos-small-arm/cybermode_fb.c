@@ -1755,12 +1755,25 @@ static void DrawFilesScreen(void)
             if (g_filePreviewLen == 0) {
                 DrawText("FILE IS EMPTY", MARGIN + 20, 122, 2, 3, C_MUTED);
             }
-            if (i < g_filePreviewLen) {
-                DrawText("PREVIEW TRUNCATED AT 2KB", MARGIN + 20, 366, 2, 2, C_MUTED);
-            }
         }
-        snprintf(line, sizeof(line), "%d LINES  %u BYTES READ ONLY", FilesPreviewLineCount(),
-                 (unsigned)g_filePreviewLen);
+        {
+            /* the footer carries the line count, so a file that runs past the panel says
+             * so instead of drawing a notice over its last visible line */
+            int total = FilesPreviewLineCount();
+            int fit = (366 - 122) / 18 + 1;
+            char note[48];
+            if (g_filePreviewLen + 1 >= sizeof(g_filePreview)) {
+                snprintf(note, sizeof(note), "PREVIEW CAPPED AT 2KB");
+            } else if (total > fit) {
+                snprintf(note, sizeof(note), "FIRST %d OF %d LINES", fit, total);
+            } else if (total == 1) {
+                snprintf(note, sizeof(note), "1 LINE");
+            } else {
+                snprintf(note, sizeof(note), "%d LINES", total);
+            }
+            DrawText(note, MARGIN + 20, 372, 2, 2, C_DIM);
+        }
+        snprintf(line, sizeof(line), "%u BYTES READ ONLY", (unsigned)g_filePreviewLen);
         DrawTextRight(line, WIDTH - MARGIN - 20, 372, 2, 2, C_DIM);
         DrawTextCentered("TEXT PREVIEW - MAXIMUM 2KB", WIDTH / 2, 400, 2, 3, C_DIM);
         return;
