@@ -103,6 +103,7 @@ done
 sleep 3
 shot 10-notes-long.png
 NOTE_LINES=$(tr -d '\r' < "$LOG" | awk '/cybermode: notes saved/ {v=$6} END {print v+0}')
+NOTE_BYTES=$(tr -d '\r' < "$LOG" | awk '/cybermode: notes saved/ {v=$4} END {print v+0}')
 if [[ "${NOTE_LINES:-0}" -lt 14 ]]; then
   echo "the long note did not reach 14 lines (saw ${NOTE_LINES:-0})"
   tr -d '\r' < "$LOG" | grep 'notes saved' | tail -5 || true
@@ -159,16 +160,23 @@ for marker in \
   'cybermode: open CALC' \
   'cybermode: calculator result 9' \
   'cybermode: key opens NOTES' \
-  'cybermode: notes saved 5 bytes' \
   'cybermode: open FILES' \
-  'cybermode: files notes bytes 5' \
-  'cybermode: files preview notes.txt bytes 5' \
+  'cybermode: files notes bytes' \
+  'cybermode: files preview notes.txt bytes' \
   'cybermode: files enter /storage/data/log' \
   'cybermode: files up to /storage/data' \
   'cybermode: key opens CLOCK' \
   'cybermode: key opens SYSTEM'; do
   grep -Fq "$marker" "$LOG" || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done
+FILED_BYTES=$(tr -d '\r' < "$LOG" | awk '/cybermode: files notes bytes/ {v=$NF} END {print v+0}')
+if [[ "${FILED_BYTES:-0}" -lt 5 || "${FILED_BYTES:-0}" -ne "${NOTE_BYTES:-0}" ]]; then
+  echo "Files reports ${FILED_BYTES:-0} note bytes, the editor saved ${NOTE_BYTES:-0}"
+  tr -d '\r' < "$LOG" | grep 'notes bytes\|notes saved' | tail -5 || true
+  exit 1
+fi
+echo "Files sees the $FILED_BYTES bytes the editor saved"
+
 python3 "$HERE/verify-shots.py" "$OUT"
 python3 "$HERE/verify-steady.py" "$LOG" "$OUT"
 echo "QEMU core-app interaction tests passed; serial log: $LOG"
