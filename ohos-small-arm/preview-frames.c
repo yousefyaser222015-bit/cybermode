@@ -102,11 +102,51 @@ static void Type(const char *s)
     }
 }
 
+/* press on a rect, drag to a target pixel, release: the same sequence QMP sends */
+static void DragTo(int x0, int y0, int x1, int y1)
+{
+    int i;
+    g_ptrX = x0;
+    g_ptrY = y0;
+    HitTest(x0, y0);
+    printf("  press %d,%d hit kind=%d\n", x0, y0, g_hitKind);
+    g_btnDown = 1;
+    g_clicks++;
+    HandleClick(x0, y0);
+    for (i = 1; i <= 8; i++) {
+        g_ptrX = x0 + (x1 - x0) * i / 8;
+        g_ptrY = y0 + (y1 - y0) * i / 8;
+        DragUpdate();
+    }
+    g_btnDown = 0;
+    EndDrag();
+    printf("  window now %d,%d screen %d\n", g_winX, g_winY, g_screen);
+}
+
+static void OpenFromMenu(int index)
+{
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    TapPx(MenuItemRect(index).x + MenuItemRect(index).w / 2,
+          MenuItemRect(index).y + MenuItemRect(index).h / 2);
+}
+
+static void CloseByX(void)
+{
+    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+}
+
+static void ClickSetting(int index)
+{
+    struct Rect r = SettingButtonRect(index);
+    TapPx(r.x + r.w / 2, r.y + r.h / 2);
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 2 ? argv[2] : "/tmp/ui/frames";
     RtcOpen();
     LoadNotes();
+    LoadSettings();
     printf("notes loaded: %lu bytes\n", (unsigned long)g_notesLen);
     LogUiRects();
 
@@ -149,24 +189,41 @@ int main(int argc, char **argv)
     }
     Shot(dir, "03-notes-long");
 
-    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+    /* drag the window by its title bar, then prove the clamp stops it at the edge */
+    {
+        struct Rect t = TitleRect();
+        DragTo(t.x + 300, t.y + 16, t.x + 360, t.y + 56);
+    }
+    Shot(dir, "04-window-dragged");
+    {
+        struct Rect t = TitleRect();
+        DragTo(t.x + 300, t.y + 16, 940, 470);
+    }
+    printf("  clamp check: window %d,%d (max %d,%d)\n", g_winX, g_winY, WIDTH - WIN_W,
+           TASKBAR_Y - WIN_H);
+    CloseByX();
     printf("  screen after close: %d\n", g_screen);
-    Shot(dir, "04-desktop-closed");
+    Shot(dir, "05-desktop-closed");
 
-    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
-    TapPx(MenuItemRect(1).x + MenuItemRect(1).w / 2, MenuItemRect(1).y + MenuItemRect(1).h / 2);
-    Shot(dir, "05-calculator");
-    TapPx(CalcKeyRect(0, 0).x + 100, CalcKeyRect(0, 0).y + 20);
-    TapPx(CalcKeyRect(3, 3).x + 100, CalcKeyRect(3, 3).y + 20);
-    TapPx(CalcKeyRect(1, 1).x + 100, CalcKeyRect(1, 1).y + 20);
-    TapPx(CalcKeyRect(3, 2).x + 100, CalcKeyRect(3, 2).y + 20);
+    OpenFromMenu(1);
+    Shot(dir, "06-calculator");
+    {
+        struct Rect k;
+        k = CalcKeyRect(2, 2);
+        TapPx(k.x + k.w / 2, k.y + k.h / 2);
+        k = CalcKeyRect(3, 3);
+        TapPx(k.x + k.w / 2, k.y + k.h / 2);
+        k = CalcKeyRect(1, 0);
+        TapPx(k.x + k.w / 2, k.y + k.h / 2);
+        k = CalcKeyRect(3, 2);
+        TapPx(k.x + k.w / 2, k.y + k.h / 2);
+    }
     printf("  calculator display: %s\n", g_calcDisplay);
-    Shot(dir, "06-calculator-result");
-    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+    Shot(dir, "07-calculator-result");
+    CloseByX();
 
-    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
-    TapPx(MenuItemRect(2).x + MenuItemRect(2).w / 2, MenuItemRect(2).y + MenuItemRect(2).h / 2);
-    Shot(dir, "07-files");
+    OpenFromMenu(2);
+    Shot(dir, "08-files");
     {
         int row = -1;
         int i;
@@ -181,9 +238,9 @@ int main(int argc, char **argv)
     }
     printf("  preview open=%d name=%s len=%lu\n", g_filePreviewOpen, g_filePreviewName,
            (unsigned long)g_filePreviewLen);
-    Shot(dir, "08-files-preview");
+    Shot(dir, "09-files-preview");
     TapPx(ListButtonRect().x + ListButtonRect().w / 2, ListButtonRect().y + ListButtonRect().h / 2);
-    Shot(dir, "09-files-list");
+    Shot(dir, "10-files-list");
     {
         int row = -1;
         int i;
@@ -195,22 +252,33 @@ int main(int argc, char **argv)
         }
         if (row >= 0) {
             TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
-            Shot(dir, "10-files-dir");
+            Shot(dir, "11-files-dir");
             TapPx(FileRowRect(0).x + 100, FileRowRect(0).y + 14);
         }
     }
-    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+    CloseByX();
 
-    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
-    TapPx(MenuItemRect(3).x + MenuItemRect(3).w / 2, MenuItemRect(3).y + MenuItemRect(3).h / 2);
-    Shot(dir, "11-clock");
-    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
+    OpenFromMenu(3);
+    Shot(dir, "12-clock");
+    CloseByX();
 
-    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
-    TapPx(MenuItemRect(4).x + MenuItemRect(4).w / 2, MenuItemRect(4).y + MenuItemRect(4).h / 2);
-    Shot(dir, "12-system");
-    TapPx(CloseRect().x + CloseRect().w / 2, CloseRect().y + CloseRect().h / 2);
-    printf("  screen at end: %d\n", g_screen);
-    Shot(dir, "13-desktop-end");
+    OpenFromMenu(4);
+    Shot(dir, "13-system");
+    CloseByX();
+
+    OpenFromMenu(5);
+    Shot(dir, "14-settings");
+    ClickSetting(1); /* amber */
+    ClickSetting(4); /* 12 hour */
+    ClickSetting(6); /* hide the desktop cards */
+    Shot(dir, "15-settings-changed");
+    CloseByX();
+    printf("  accent=%d clock24=%d cards=%d\n", g_accentSel, g_clock24, g_showCards);
+    Shot(dir, "16-desktop-amber");
+
+    /* what a reboot does: the file on the storage partition is read back */
+    LoadSettings();
+    printf("  after reload accent=%d clock24=%d cards=%d\n", g_accentSel, g_clock24, g_showCards);
+    Shot(dir, "17-reboot-desktop");
     return 0;
 }

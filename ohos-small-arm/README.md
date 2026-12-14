@@ -9,16 +9,17 @@ Cybermode is a lightweight OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vi
 - **Files** — browse `/storage/data` and preview regular text files up to 2 KB. The list is sorted, directories first.
 - **Clock** — an analog face plus digital seconds for Africa/Cairo, next to UTC and Egypt's daylight-saving rule.
 - **System** — the OpenHarmony version, ARM board, framebuffer, input device, and build details.
+- **Settings** — accent colour, 12/24-hour clock and desktop cards; saved to `/storage/data/settings.txt` and reloaded at boot.
 
 ## The interface
 
 The desktop is window based. A status bar carries the wordmark, the open app and the clock. The left column is a shortcut list for the five apps; the middle carries three quick-fact cards (system, display, input); the bottom is a taskbar with a START button, a chip for the open app, a status message and the build label.
 
-START opens a launcher panel listing the five apps with icons and subtitles. Choosing one opens it as a window: a drop shadow, a rounded frame, a title bar with the app icon, name and a tag, and a red X at the right that closes the window. Content sits in a recessed panel inside the frame, and a hint strip at the bottom of the window carries the app's own key hints plus a second CLOSE control. Buttons, keys and list rows draw hover and press states; the calculator's equals key is accent-filled; the start menu, the shortcut list and the taskbar chip all react to the pointer.
+START opens a launcher panel listing the six apps with icons and subtitles. Choosing one opens it as a window: a drop shadow, a rounded frame, a title bar with the app icon, name and a tag, and a red X at the right that closes the window. Content sits in a recessed panel inside the frame, and a hint strip at the bottom of the window carries the app's own key hints plus a second CLOSE control. Buttons, keys and list rows draw hover and press states; the calculator's equals key is accent-filled; the start menu, the shortcut list and the taskbar chip all react to the pointer.
 
-Every window can be closed with the pointer alone — the X in the title bar — which is what makes the desktop usable over VNC, where there is no keyboard. ESC still closes a window and the number keys 1–5 still open apps.
+Every window can be dragged by its title bar and dropped anywhere on the desktop, clamped so it cannot leave the screen or slide under the taskbar; only the frame's old and new rectangles are repainted while it moves. Every window can be closed with the pointer alone — the X in the title bar — which is what makes the desktop usable over VNC, where there is no keyboard. ESC still closes a window and the number keys 1–5 still open apps.
 
-This is an ArkUI-inspired look, drawn by the app itself. It is not ArkUI: there is no compositor, no widget toolkit, no layout engine and no GPU. Windows are drawn rectangles in one process, only one window is on screen at a time, and the "window" has no drag, resize, stacking or z-order.
+This is an ArkUI-inspired look, drawn by the app itself. It is not ArkUI: there is no compositor, no widget toolkit, no layout engine and no GPU. Windows are drawn rectangles in one process, only one window is on screen at a time, and the "window" can be dragged but not resized, stacked or re-ordered: there is no z-order and no window manager.
 
 Every icon is drawn from primitives (rounded rectangles, rings, lines) in a 0–100 unit box, so the same artwork renders at 56 px in the launcher and 20 px in the title bar without an image asset or a font. Text uses a 5×7 block font drawn as horizontal runs.
 
@@ -83,7 +84,8 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 
 ## Releases
 
-- Latest UI build: release `ohos-small-arm-v9` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`).
+- Latest UI build: release `ohos-small-arm-v10` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`).
+- Draggable windows and a Settings app whose toggles survive a reboot: release `ohos-small-arm-v10`.
 - Window desktop with a taskbar, launcher and per-window close button: release `ohos-small-arm-v9`.
 - Icon desktop with the first Files browser: release `ohos-small-arm-v4`.
 - Earlier baseline: release `ohos-small-arm-v3`, and `ohos-small-arm-v1` for the pre-app build.

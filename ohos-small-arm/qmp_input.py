@@ -8,6 +8,8 @@ QEMU must be started with `-qmp unix:/tmp/qmp.sock,server,nowait`.
   qmp_input.py click                  left button press and release
   qmp_input.py key QCODE              one key press and release, e.g. 2 or esc
   qmp_input.py type TEXT              type ASCII letters, digits, dot, or hyphen
+  qmp_input.py drag X0 Y0 X1 Y1       press at X0,Y0, move in steps, release at X1,Y1
+  qmp_input.py reset                  system_reset, a real reboot of the guest
 """
 import json
 import socket
@@ -93,6 +95,21 @@ def type_text(s, text):
         else:
             raise ValueError("unsupported character: %r" % ch)
 
+def drag(s, x0, y0, x1, y1, steps=12):
+    """Hold the left button and move the pointer, so the app sees one continuous drag."""
+    move(s, x0, y0)
+    time.sleep(0.4)
+    button(s, True)
+    time.sleep(0.5)
+    for i in range(1, steps + 1):
+        t = float(i) / steps
+        move(s, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+        time.sleep(0.12)
+    time.sleep(0.5)
+    button(s, False)
+    time.sleep(0.3)
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     s = connect()
@@ -104,6 +121,11 @@ def main():
         button(s, True)
         time.sleep(0.2)
         button(s, False)
+    elif cmd == "drag":
+        drag(s, float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5]))
+    elif cmd == "reset":
+        # no reply is read: the guest reboots underneath the QMP socket
+        s.sendall(json.dumps({"execute": "system_reset"}).encode() + b"\n")
     elif cmd == "key":
         key(s, sys.argv[2])
     elif cmd == "type":

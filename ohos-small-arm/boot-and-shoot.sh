@@ -77,6 +77,8 @@ serial() { tr -d '\r' < "$LOG"; }
 
 # tapui <what> [index]: click the centre of a rectangle the app logged as
 # "cybermode: ui <what> [index] <cx> <cy>", converted to the 0..1 QMP fractions.
+# The app re-logs the rectangles when a window opens or a drag ends, so the last
+# line for a name always describes where that rectangle is now.
 tapui() {
   local what=$1 idx=${2:-} cx cy
   if [[ -n "$idx" ]]; then
@@ -91,9 +93,23 @@ tapui() {
     serial | grep 'cybermode: ui' | tail -20 || true
     exit 1
   fi
-  read -r fx fy < <(python3 -c "print(round($cx/960,5), round($cy/480,5))")
+  read -r fx fy < <(python3 -c "print(round(($cx+0.5)/960,5), round(($cy+0.5)/480,5))")
   echo "tap ui $what ${idx:-} at ${cx},${cy} -> $fx $fy"
   act tap "$fx" "$fy"
+}
+
+# dragby <dx> <dy>: grab the title bar where the app logged it and drag by dx,dy.
+dragby() {
+  local dx=$1 dy=$2 cx cy fx fy tx ty
+  read -r cx cy < <(serial | awk '$2=="ui" && $3=="title" {x=$4; y=$5} END {print x, y}')
+  if [[ -z "${cx:-}" || -z "${cy:-}" ]]; then
+    echo "the app never logged a title bar rectangle" >&2
+    exit 1
+  fi
+  read -r fx fy < <(python3 -c "print(round(($cx+0.5)/960,5), round(($cy+0.5)/480,5))")
+  read -r tx ty < <(python3 -c "print(round(($cx+$dx+0.5)/960,5), round(($cy+$dy+0.5)/480,5))")
+  echo "drag title bar from ${cx},${cy} by ${dx},${dy}"
+  act drag "$fx" "$fy" "$tx" "$ty"
 }
 
 # openapp <menu index>: start menu, then the item, and prove the window opened.
@@ -165,26 +181,63 @@ fi
 echo "long note is $BIG_BYTES bytes over $BIG_LINES wrapped lines"
 NOTE_BYTES=$BIG_BYTES
 
+# Drag the NOTES window by its title bar: press, move, release. It has to follow the
+# pointer and stay where it is dropped.
+WIN_HOME_X=$(serial | awk '/cybermode: window NOTES at/ {x=$5; y=$6} END {print x}')
+WIN_HOME_Y=$(serial | awk '/cybermode: window NOTES at/ {x=$5; y=$6} END {print y}')
+dragby 60 40
+sleep 1
+shot 05-window-dragged.png
+read -r DSX DSY < <(serial | awk '/cybermode: drag start/ {x=$5; y=$6} END {print x, y}')
+read -r DEX DEY < <(serial | awk '/cybermode: drag end/ {x=$5; y=$6} END {print x, y}')
+if [[ "${DSX:-}" != "${WIN_HOME_X:-}" || "${DSY:-}" != "${WIN_HOME_Y:-}" ]]; then
+  echo "the drag did not start from the home position ($DSX,$DSY)"; exit 1
+fi
+MOVED_X=$((DEX - WIN_HOME_X))
+MOVED_Y=$((DEY - WIN_HOME_Y))
+if (( MOVED_X < 58 || MOVED_X > 62 || MOVED_Y < 38 || MOVED_Y > 42 )); then
+  echo "the window moved by $MOVED_X,$MOVED_Y, the pointer moved by 60,40"
+  serial | grep 'cybermode: drag' || true
+  exit 1
+fi
+echo "dragged NOTES from $WIN_HOME_X,$WIN_HOME_Y to $DEX,$DEY"
+
+# Drag far past the corner: the window has to stop at the screen edge and above the
+# taskbar instead of sliding off.
+dragby 400 400
+sleep 1
+shot 06-window-clamped.png
+read -r CEX CEY < <(serial | awk '/cybermode: drag end/ {x=$5; y=$6} END {print x, y}')
+if [[ "$CEX" != "160" || "$CEY" != "112" ]]; then
+  echo "the clamped drag ended at $CEX,$CEY, the screen edge is 160,112"
+  serial | grep 'cybermode: drag' || true
+  exit 1
+fi
+echo "dragging past the corner clamped the window at $CEX,$CEY"
+
 # The complaint that started this batch: leave the app with the pointer alone.
 closeapp NOTES
-shot 05-desktop-closed.png
+shot 07-desktop-closed.png
 
-# Calculator: 3 + 4 = 7, clicked on the on-screen keys.
+# Idle check while the desktop is doing nothing: no full repaints, identical frames.
+python3 "$HERE/verify-steady.py" "$LOG" "$OUT"
+
+# Calculator: 7 + 0 = 7, clicked on the on-screen keys.
 openapp 1 CALCULATOR
-shot 06-calculator.png
+shot 08-calculator.png
 tapui calc 10
 tapui calc 15
 tapui calc 4
 tapui calc 14
 sleep 1
-shot 07-calculator-result.png
+shot 09-calculator-result.png
 grep -Fq 'cybermode: calculator result 7' <(serial) || {
   echo "the calculator keys did not produce 7"; tail -40 "$LOG"; exit 1; }
 closeapp CALCULATOR
 
 # Files: open the note the editor just saved, then walk the list.
 openapp 2 FILES
-shot 08-files.png
+shot 10-files.png
 ROW=$(serial | awk '/cybermode: files row/ && tolower($NF) == "notes.txt" {print $4}' | tail -1)
 if [[ -z "$ROW" ]]; then
   echo "notes.txt is not in the Files list"
@@ -194,12 +247,12 @@ fi
 echo "notes.txt is row $ROW"
 tapui row "$ROW"
 sleep 1
-shot 09-files-preview.png
+shot 11-files-preview.png
 grep -Fq 'cybermode: files preview notes.txt bytes' <(serial) || {
   echo "the Files preview did not open notes.txt"; tail -40 "$LOG"; exit 1; }
 tapui list
 sleep 1
-shot 10-files-list.png
+shot 12-files-list.png
 
 DIRROW=$(serial | awk '/cybermode: files row/ && $5 == "dir" && tolower($NF) == "log" {print $4}' | tail -1)
 if [[ -z "$DIRROW" ]]; then
@@ -210,21 +263,20 @@ fi
 echo "log directory is row $DIRROW"
 tapui row "$DIRROW"
 sleep 1
-shot 11-files-dir.png
+shot 13-files-dir.png
 tapui row 0
 sleep 1
 closeapp FILES
 
 openapp 3 CLOCK
 sleep 1
-shot 12-clock.png
+shot 14-clock.png
 closeapp CLOCK
 
 openapp 4 SYSTEM
 sleep 1
-shot 13-system.png
+shot 15-system.png
 closeapp SYSTEM
-shot 14-desktop-end.png
 
 # Keyboard shortcuts still work alongside the pointer, and ESC closes a window.
 act key 5
@@ -236,10 +288,73 @@ sleep 1
 grep -Fq 'cybermode: close SYSTEM' <(serial) || {
   echo "ESC did not close the SYSTEM window"; tail -40 "$LOG"; exit 1; }
 
+# Settings: three real toggles, each clicked on its own button and each saved to the
+# storage partition. The readback line shows what the file really holds afterwards.
+openapp 5 SETTINGS
+sleep 1
+shot 16-settings.png
+tapui setting 1
+sleep 1
+grep -Fq 'cybermode: setting accent amber' <(serial) || {
+  echo "the AMBER accent button did not take"; tail -40 "$LOG"; exit 1; }
+tapui setting 4
+sleep 1
+grep -Fq 'cybermode: setting clock 12' <(serial) || {
+  echo "the 12 HOUR button did not take"; tail -40 "$LOG"; exit 1; }
+tapui setting 6
+sleep 1
+grep -Fq 'cybermode: setting cards hidden' <(serial) || {
+  echo "the HIDE CARDS button did not take"; tail -40 "$LOG"; exit 1; }
+shot 17-settings-changed.png
+closeapp SETTINGS
+sleep 1
+shot 18-desktop-amber.png
+readback=$(serial | grep 'settings readback' | tail -1)
+if [[ "$readback" != *"accent=amber clock24=0 cards=0"* ]]; then
+  echo "the settings file does not hold the three toggles: $readback"
+  serial | grep 'settings' | tail -10 || true
+  exit 1
+fi
+echo "settings file holds: ${readback#*readback }"
+
+# Reboot the guest for real and check the app reads the same three values back.
+# "settings loaded" is printed once per process start, so it counts boots.
+boots_before=$(serial | awk '/cybermode: settings loaded/ {n++} END {print n+0}')
+echo "rebooting the guest (boot $boots_before), settings must survive"
+act reset
+booted=0
+for i in $(seq 1 240); do
+  boots_now=$(serial | awk '/cybermode: settings loaded/ {n++} END {print n+0}')
+  if (( boots_now > boots_before )); then booted=1; break; fi
+  if (( i % 20 == 0 )); then echo "waiting for the guest to boot again: ${i}s"; fi
+  sleep 1
+done
+if [[ "$booted" != 1 ]]; then
+  echo "the guest did not come back after the reboot"
+  tail -60 "$LOG" || true
+  exit 1
+fi
+sleep 3
+shot 19-reboot-desktop.png
+boots_after=$(serial | awk '/cybermode: settings loaded/ {n++} END {print n+0}')
+if (( boots_after < 2 )); then
+  echo "the app only started $boots_after time(s), the reboot did not happen"
+  exit 1
+fi
+after_boot=$(serial | grep 'settings loaded' | tail -1)
+if [[ "$after_boot" != *"accent=amber clock24=0 cards=0"* ]]; then
+  echo "the settings did not survive the reboot: $after_boot"
+  serial | grep 'settings loaded' || true
+  exit 1
+fi
+echo "after the reboot the app loaded: ${after_boot#*loaded }"
+
 for marker in \
   'cybermode: ui start' \
   'cybermode: start menu open' \
   'cybermode: start menu picks NOTES' \
+  'cybermode: drag start NOTES' \
+  'cybermode: drag end NOTES' \
   'cybermode: close NOTES' \
   'cybermode: open CALCULATOR' \
   'cybermode: close CALCULATOR' \
@@ -254,7 +369,14 @@ for marker in \
   'cybermode: close CLOCK' \
   'cybermode: open SYSTEM' \
   'cybermode: close SYSTEM' \
-  'cybermode: key opens SYSTEM'; do
+  'cybermode: key opens SYSTEM' \
+  'cybermode: open SETTINGS' \
+  'cybermode: setting accent amber' \
+  'cybermode: setting clock 12' \
+  'cybermode: setting cards hidden' \
+  'cybermode: settings saved' \
+  'cybermode: settings readback' \
+  'cybermode: close SETTINGS'; do
   grep -Fq "$marker" <(serial) || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done
 FILED_BYTES=$(serial | awk '/cybermode: files notes bytes/ {v=$NF} END {print v+0}')
@@ -266,6 +388,5 @@ fi
 echo "Files sees the $FILED_BYTES bytes the editor saved"
 
 python3 "$HERE/verify-shots.py" "$OUT"
-python3 "$HERE/verify-steady.py" "$LOG" "$OUT"
 echo "QEMU pointer-only desktop tests passed; serial log: $LOG"
 ls -lh "$OUT"

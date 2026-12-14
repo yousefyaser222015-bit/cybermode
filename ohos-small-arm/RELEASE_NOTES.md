@@ -1,3 +1,27 @@
+# Cybermode Lite Desktop V10 — OpenHarmony ARM QEMU
+
+This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
+
+## What changed in V10
+
+**Windows can be dragged by their title bar.** Press the title bar and the window follows the pointer, then stays where it is dropped. It is clamped to the desktop, so it cannot be dragged off the screen edge or down under the taskbar. The title bar fills with the accent colour while it is held. A drag publishes only two rectangles to the scanout, the frame's old position and its new one, so the rest of the desktop is not repainted.
+
+The QEMU test proves the drag on the board rather than assuming it: it grabs the title bar where the app logged the rectangle, moves the pointer in twelve steps, and releases. The run fails unless the app's own `cybermode: drag start` and `cybermode: drag end` lines show the window moved by the same distance as the pointer (60,40 in this run), and a second drag 400 px past the corner must stop at exactly `160,112`, the right and bottom limit for an 800×320 window.
+
+**A Settings app with three toggles that really change the machine.** A sixth app in the start menu, opened like the others:
+
+- **Accent colour**: cyan, amber or green. It re-colours the header dot and clock, the taskbar, the open-window chip, the title bar, the calculator's equals key and the start menu.
+- **Clock format**: 24-hour or 12-hour. The header clock and the Clock app follow it.
+- **Desktop cards**: show or hide the three quick-fact cards, which leaves the shortcut column and the date.
+
+Every click is written to `/storage/data/settings.txt` straight away, then read back with a fresh open so the serial log shows what the file really holds, and a summary line on the page reports the live values next to a colour swatch. The test clicks the three buttons, checks `setting accent amber`, `setting clock 12`, `setting cards hidden` and the readback line, then reboots the guest with QMP `system_reset`. The run fails unless the second boot prints `settings loaded accent=amber clock24=0 cards=0` and the frame captured after the reboot shows the amber desktop with the cards gone. The settings file is fsynced before the reboot so the proof is about the storage partition, not the page cache.
+
+**Nineteen frames per run**, every one captured from the running QEMU display: the desktop, the start menu, the long note, the note past 1 KB, the dragged window, the clamped window, the desktop after closing, the calculator and its result, four Files frames, Clock, System, Settings before and after the toggles, the amber desktop, and the desktop after the reboot. Flicker and idle checks still run in the same pass: idle frames must be byte-identical and the full-repaint counter must not move.
+
+## What this is not
+
+This is an ArkUI-inspired look drawn by the app itself, and it should not be read as ArkUI. There is no compositor, no widget toolkit, no layout engine and no GPU in this image. Windows are rectangles drawn in a single process: one window is on screen at a time, it can be dragged but not resized, stacked or re-ordered, and there is no z-order or window manager. A real ArkUI port would need the OpenHarmony graphics stack this build deliberately leaves out.
+
 # Cybermode Lite Desktop V9 — OpenHarmony ARM QEMU
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
@@ -20,7 +44,7 @@ This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, b
 
 ## What this is not
 
-This is an ArkUI-inspired look drawn by the app itself, and it should not be read as ArkUI. There is no compositor, no widget toolkit, no layout engine and no GPU in this image. Windows are rectangles drawn in a single process: one window is on screen at a time, and there is no dragging, resizing, stacking or z-order. A real ArkUI port would need the OpenHarmony graphics stack this build deliberately leaves out.
+This is an ArkUI-inspired look drawn by the app itself, and it should not be read as ArkUI. There is no compositor, no widget toolkit, no layout engine and no GPU in this image. Windows are rectangles drawn in a single process: one window is on screen at a time, and V9 had no dragging yet (V10 adds it), no resizing, stacking or z-order. A real ArkUI port would need the OpenHarmony graphics stack this build deliberately leaves out.
 
 ## What changed in V8
 

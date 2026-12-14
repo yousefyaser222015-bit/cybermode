@@ -9,21 +9,31 @@ EXPECTED = (
     "02-startmenu.png",
     "03-notes-long.png",
     "04-notes-big.png",
-    "05-desktop-closed.png",
-    "06-calculator.png",
-    "07-calculator-result.png",
-    "08-files.png",
-    "09-files-preview.png",
-    "10-files-list.png",
-    "11-files-dir.png",
-    "12-clock.png",
-    "13-system.png",
-    "14-desktop-end.png",
+    "05-window-dragged.png",
+    "06-window-clamped.png",
+    "07-desktop-closed.png",
+    "08-calculator.png",
+    "09-calculator-result.png",
+    "10-files.png",
+    "11-files-preview.png",
+    "12-files-list.png",
+    "13-files-dir.png",
+    "14-clock.png",
+    "15-system.png",
+    "16-settings.png",
+    "17-settings-changed.png",
+    "18-desktop-amber.png",
+    "19-reboot-desktop.png",
 )
 
 # Frames that legitimately look like the desktop: they are the proof that a window
 # closed, so they must not be required to differ from it.
-DESKTOP_LIKE = {"01-desktop.png", "05-desktop-closed.png", "14-desktop-end.png"}
+DESKTOP_LIKE = {
+    "01-desktop.png",
+    "07-desktop-closed.png",
+    "18-desktop-amber.png",
+    "19-reboot-desktop.png",
+}
 
 
 def main(directory: str) -> int:
