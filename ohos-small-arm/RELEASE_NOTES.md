@@ -1,24 +1,28 @@
-# Cybermode Lite Desktop V5 — OpenHarmony ARM QEMU
+# Cybermode Lite Desktop V6 — OpenHarmony ARM QEMU
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
 
-## What changed in V5
+## What changed in V6
 
-**Files browses folders.** The Files app now opens directories instead of only listing `/storage/data`. It shows the current path in the panel header, keeps a `..` row at the top of every folder, marks directories and files with different icons, and shows a file's size on the right. Entering a folder and going back up both work with the pointer and with Enter/Escape.
+**Long notes stay readable.** The Notes panel used to fill from the top and drop everything past the last visible line, so a note longer than about a dozen lines simply disappeared below the panel while still being saved. The panel now follows the end of the note, where the caret already was, and the footer reports the line count (`LAST 13 OF 21 LINES`). Nothing else about typing changed: Enter adds a line, Backspace deletes, every keystroke autosaves.
+
+**The System page reads the board.** It now opens `/proc/uptime` when you enter the page and shows real uptime (seconds, minutes, or hours and minutes). It also tries `/proc/meminfo` for free and total memory; this LiteOS-A small image has no `meminfo`, so the page keeps the configured `1 GB` there instead of inventing a number. The fallback is what the test run shows.
+
+**Files browses folders.** The Files app opens directories instead of only listing `/storage/data`. The panel header shows the current path, every folder gets a `..` row at the top, directories and files have different icons, and file sizes show on the right. Entering a folder and going back up work with the pointer and with Enter/Escape.
 
 **A real icon interface.** The desktop is a launcher of five drawn app icons — Notes, Calculator, Files, Clock, System — with a status bar, a quick-facts strip and a dock that highlights the open app. Each app screen has a title bar, a framed content panel and a hint line. Every icon and glyph is drawn from primitives, so the build still carries no image assets and no font.
 
-**The flicker is gone, and it was a real defect.** The earlier build drew straight into the mapped scanout and repainted the whole 960×480 frame every 60 ms. QEMU samples that memory while the app is still writing, so the display showed partially drawn frames. The app now composes each frame in an off-screen buffer and publishes only finished rectangles to the framebuffer; the visible framebuffer is never cleared, and nothing is repainted while the screen is idle. The QEMU test proves it: consecutive idle frames must be byte-identical and the full-redraw counter must not move.
+**The flicker is gone, and it was a real defect.** An earlier build drew straight into the mapped scanout and repainted the whole 960×480 frame every 60 ms. QEMU samples that memory while the app is still writing, so the display showed partially drawn frames. The app now composes each frame in an off-screen buffer and publishes only finished rectangles to the framebuffer; the visible framebuffer is never cleared, and nothing is repainted while the screen is idle. The QEMU test proves it: consecutive idle frames must be byte-identical and the full-redraw counter must not move.
 
-**Smaller fixes.** The Files list is sorted (directories first) so its order no longer depends on the filesystem; the Clock app has an analog face with hands driven by the PL031 time; the calculator and file screens report byte counts; the dock and the System page now say V5 so the running image and the release tag agree.
+**Smaller fixes.** The Files list is sorted (directories first) so its order no longer depends on the filesystem; the Clock app has an analog face with hands driven by the PL031 time; the calculator and file screens report byte counts; the dock and the System page now say V6 so the running image and the release tag agree.
 
 ## Included apps
 
-- Notes with automatic saving to `/storage/data/notes.txt`.
+- Notes with automatic saving to `/storage/data/notes.txt` (the editor holds about 1 KB of text).
 - Four-function Calculator with pointer and keyboard input.
 - Files browser for `/storage/data` with folder navigation and read-only text previews up to 2 KB.
 - Africa/Cairo Clock with UTC comparison and an analog face.
-- System information page.
+- System information page with live uptime.
 
 ## Verification
 

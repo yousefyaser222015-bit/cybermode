@@ -1448,7 +1448,7 @@ static void DrawDock(void)
     DrawText(g_screen == SCREEN_HOME ? "PICK AN APP" : "ESC OR BACK RETURNS HOME", 328,
              DOCK_Y + 12, 2, 3, C_MUTED);
     DrawText(g_status, 328, DOCK_Y + 32, 2, 3, C_ACCENT_D);
-    DrawTextRight("V5 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
+    DrawTextRight("V6 ARM VIRT", WIDTH - MARGIN, DOCK_Y + 15, 2, 3, C_TEXT);
     DrawTextRight(line, WIDTH - MARGIN, DOCK_Y + 33, 2, 3, C_DIM);
 }
 
@@ -1522,23 +1522,74 @@ static void DrawChip(int x, int y, const char *label, uint32_t color)
     DrawText(label, x + 10, y + 5, 2, 2, color);
 }
 
+#define NOTES_WRAP 72
+#define NOTES_TOP 116
+#define NOTES_STEP 20
+#define NOTES_BOTTOM 372
+
+/* number of wrapped lines the notes text occupies */
+static int NotesLineCount(void)
+{
+    size_t i = 0;
+    int n = 0;
+    int total = 0;
+    while (i < g_notesLen) {
+        char c = g_notes[i++];
+        if (c == '\n' || n >= NOTES_WRAP) {
+            total++;
+            n = 0;
+            if (c == '\n') {
+                continue;
+            }
+        }
+        n++;
+    }
+    if (n > 0) {
+        total++;
+    }
+    return total;
+}
+
 static void DrawNotesScreen(void)
 {
     size_t i = 0;
-    int y = 116;
-    char line[96];
     int n = 0;
+    int lineNo = 0;
+    int total;
+    int visible;
+    int skip;
+    int y = NOTES_TOP;
+    char line[NOTES_WRAP + 8];
+    char foot[64];
+
     Panel(MARGIN, 60, WIDTH - 2 * MARGIN, 332, 12, C_PANEL, C_EDGE);
     DrawText("/STORAGE/DATA/NOTES.TXT", MARGIN + 20, 74, 2, 2, C_ACCENT);
     DrawChip(WIDTH - MARGIN - 120, 70, "AUTOSAVE", C_ACCENT_D);
     FillRect(MARGIN + 16, 102, WIDTH - 2 * MARGIN - 32, 1, C_EDGE);
-    while (i < g_notesLen && y < 372) {
+
+    /* the caret always sits at the end of the text, so the panel follows the tail
+     * of a note that is longer than the screen instead of hiding the new lines */
+    total = NotesLineCount();
+    visible = (NOTES_BOTTOM - NOTES_TOP) / NOTES_STEP + 1;
+    skip = total - visible;
+    if (skip < 0) {
+        skip = 0;
+    }
+
+    while (i < g_notesLen && y < NOTES_BOTTOM) {
         char c = g_notes[i++];
-        if (c == '\n' || n >= 72) {
+        int emit = 0;
+        if (c == '\n' || n >= NOTES_WRAP) {
+            emit = 1;
+        }
+        if (emit) {
             line[n] = '\0';
-            DrawText(line, MARGIN + 20, y, 2, 2, C_TEXT);
+            if (lineNo >= skip) {
+                DrawText(line, MARGIN + 20, y, 2, 2, C_TEXT);
+                y += NOTES_STEP;
+            }
+            lineNo++;
             n = 0;
-            y += 20;
             if (c == '\n') {
                 continue;
             }
@@ -1548,16 +1599,29 @@ static void DrawNotesScreen(void)
         }
         line[n++] = c;
     }
-    if (n > 0 && y < 372) {
+    if (y < NOTES_BOTTOM) {
         line[n] = '\0';
-        DrawText(line, MARGIN + 20, y, 2, 2, C_TEXT);
-        FillRect(MARGIN + 20 + TextWidth(line, 2, 2) + 3, y, 2, 14, C_ACCENT);
+        if (lineNo >= skip) {
+            if (n > 0) {
+                DrawText(line, MARGIN + 20, y, 2, 2, C_TEXT);
+            }
+            FillRect(MARGIN + 20 + TextWidth(line, 2, 2) + 3, y, 2, 14, C_ACCENT);
+        }
     }
+
     if (g_notesLen == 0) {
-        DrawText("START TYPING TO WRITE A NOTE", MARGIN + 20, 116, 2, 3, C_MUTED);
+        DrawText("START TYPING TO WRITE A NOTE", MARGIN + 20, NOTES_TOP, 2, 3, C_MUTED);
     }
-    snprintf(line, sizeof(line), "%u BYTES SAVED", (unsigned)g_notesLen);
-    DrawTextRight(line, WIDTH - MARGIN - 20, 372, 2, 2, C_DIM);
+    if (skip > 0) {
+        snprintf(foot, sizeof(foot), "LAST %d OF %d LINES", visible, total);
+    } else if (total == 1) {
+        snprintf(foot, sizeof(foot), "1 LINE");
+    } else {
+        snprintf(foot, sizeof(foot), "%d LINES", total);
+    }
+    DrawText(foot, MARGIN + 20, 372, 2, 2, C_DIM);
+    snprintf(foot, sizeof(foot), "%u BYTES SAVED", (unsigned)g_notesLen);
+    DrawTextRight(foot, WIDTH - MARGIN - 20, 372, 2, 2, C_DIM);
     DrawTextCentered("TYPE TO WRITE - ENTER NEW LINE - BACKSPACE DELETE", WIDTH / 2, 400, 2, 3,
                      C_DIM);
 }
@@ -1822,7 +1886,11 @@ static void DrawSystemScreen(void)
     } else {
         snprintf(mem, sizeof(mem), "1 GB");
     }
-    if (g_uptimeOk) {
+    if (g_uptimeOk && g_uptimeSec < 60) {
+        snprintf(up, sizeof(up), "%lu SEC", g_uptimeSec);
+    } else if (g_uptimeOk && g_uptimeSec < 3600) {
+        snprintf(up, sizeof(up), "%lu MIN", g_uptimeSec / 60);
+    } else if (g_uptimeOk) {
         snprintf(up, sizeof(up), "%lu H %02lu MIN", g_uptimeSec / 3600, (g_uptimeSec / 60) % 60);
     } else {
         snprintf(up, sizeof(up), "UNKNOWN");
@@ -1849,7 +1917,7 @@ static void DrawSystemScreen(void)
     }
     FillRect(676, 88, 1, 240, C_EDGE);
     DrawAppIcon(4, 736, 92, 104, C_ACCENT_D, C_PANEL);
-    DrawTextCentered("CYBERMODE V5", 788, 210, 2, 3, C_TEXT);
+    DrawTextCentered("CYBERMODE V6", 788, 210, 2, 3, C_TEXT);
     DrawTextCentered("5 APPS - NO COMPOSITOR", 788, 232, 2, 2, C_MUTED);
     DrawTextCentered("BUILT BY GITHUB ACTIONS", 788, 252, 2, 2, C_DIM);
     DrawTextCentered("QEMU VERIFIED BUILD", 788, 272, 2, 2, C_DIM);
