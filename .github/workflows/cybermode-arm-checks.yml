@@ -36,4 +36,6 @@ jobs:
           mkdir -p /tmp/cm-frames
           /tmp/preview frames /tmp/cm-frames
           test -s /tmp/cm-frames/01-desktop.ppm
-          test -s /tmp/cm-frames/08-system.ppm
+          frames=$(ls /tmp/cm-frames/*.ppm | wc -l)
+          echo "preview rendered $frames frames"
+          test "$frames" -ge 15
