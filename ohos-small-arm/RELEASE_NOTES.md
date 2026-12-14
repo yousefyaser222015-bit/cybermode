@@ -14,7 +14,7 @@ The QEMU test proves the drag on the board rather than assuming it: it grabs the
 - **Clock format**: 24-hour or 12-hour. The header clock and the Clock app follow it.
 - **Desktop cards**: show or hide the three quick-fact cards, which leaves the shortcut column and the date.
 
-Every click is written to `/storage/data/settings.txt` straight away, then read back with a fresh open so the serial log shows what the file really holds, and a summary line on the page reports the live values next to a colour swatch. The test clicks the three buttons, checks `setting accent amber`, `setting clock 12`, `setting cards hidden` and the readback line, then reboots the guest with QMP `system_reset`. The run fails unless the second boot prints `settings loaded accent=amber clock24=0 cards=0` and the frame captured after the reboot shows the amber desktop with the cards gone. The settings file is fsynced before the reboot so the proof is about the storage partition, not the page cache.
+Every click is written to `/storage/data/settings.txt` straight away, then read back with a fresh open so the serial log shows what the file really holds, and a summary line on the page reports the live values next to a colour swatch. The test clicks the three buttons, checks `setting accent amber`, `setting clock 12`, `setting cards hidden` and the readback line, then reboots the guest for real: it stops the QEMU process and starts a fresh one on the same disk image, so the second boot is a cold boot rather than an in-place reset. (QMP `system_reset` was tried first and does not reboot this guest, the app simply keeps running, so the test no longer relies on it.) The run fails unless the second boot prints `settings loaded accent=amber clock24=0 cards=0` and the frame captured after the reboot shows the amber desktop with the cards gone. The settings file is fsynced before the reboot so the proof is about the storage partition, not the page cache.
 
 **Nineteen frames per run**, every one captured from the running QEMU display: the desktop, the start menu, the long note, the note past 1 KB, the dragged window, the clamped window, the desktop after closing, the calculator and its result, four Files frames, Clock, System, Settings before and after the toggles, the amber desktop, and the desktop after the reboot. Flicker and idle checks still run in the same pass: idle frames must be byte-identical and the full-repaint counter must not move.
 
@@ -52,10 +52,6 @@ This is an ArkUI-inspired look drawn by the app itself, and it should not be rea
 
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
-
-## What changed in V8
-
-**A note is no longer capped at 1 KB.** The Notes editor held its text in a 1024-byte buffer, so a note could not grow past about a kilobyte, and a longer `notes.txt` was silently cut when it loaded. The buffer is now 8 KB, and the QEMU test types past 1 KB, captures that frame (`11-notes-big.png`), and fails the run if the note does not pass 1100 bytes. The test also checks that Files reports exactly the byte count the editor saved, so the note is proven written and read back, not just held in memory.
 
 ## What changed in V7
 
