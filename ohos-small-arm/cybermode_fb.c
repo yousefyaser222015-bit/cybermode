@@ -2619,8 +2619,8 @@ static struct Rect ClockSecondsRect(void)
     struct Rect r;
     r.w = TextWidth("00:00:00 PM", 4, 4) + 8;
     r.x = CX + 390 + (CW - 390) / 2 - r.w / 2;
-    r.y = CY + 70;
-    r.h = 28;
+    r.y = CY + 68;
+    r.h = 34;
     return r;
 }
 /* ---------- app screens: each one draws inside the window content area ---------- */
@@ -3101,6 +3101,8 @@ static void DrawClockScreen(void)
     DrawText("UTC", CX + 412, CY + 12, 2, 2, C_ACCENT);
     FormatHm(&gt, line, sizeof(line));
     DrawTextCentered(line, CX + 396 + (CW - 396) / 2, CY + 22, 6, 5, C_TEXT);
+    snprintf(line, sizeof(line), "%02d:%02d:%02d", gt.tm_hour, gt.tm_min, gt.tm_sec);
+    DrawTextCentered(line, CX + 396 + (CW - 396) / 2, CY + 72, 4, 4, C_TEXT);
     snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[gt.tm_wday % 7], gt.tm_mday,
              kMon[gt.tm_mon % 12], gt.tm_year + 1900);
     DrawTextCentered(line, CX + 396 + (CW - 396) / 2, CY + 104, 2, 3, C_MUTED);
@@ -3332,6 +3334,9 @@ static void DrawScene(void)
             continue;
         }
         LoadGeometry(app);
+        if (!ClipSees(g_winX - 2, g_winY - 2, WIN_W + 14, WIN_H + 16)) {
+            continue;
+        }
         savedY = g_winY;
         if (g_anim > 0 && app == g_animApp) {
             g_winY += g_anim * 3;
@@ -3440,21 +3445,6 @@ static void DrawOverlays(void)
     ClockHmText(line, sizeof(line));
     DrawTextRight(line, WIDTH - MARGIN, 7, 3, 4, C_TEXT);
     FillCircle(WIDTH - MARGIN - TextWidth(line, 3, 4) - 14, 16, 3, C_ACCENT);
-    if (g_running[3] && !g_minimized[3]) {
-        time_t utc = RtcNow();
-        struct tm lt;
-        struct Rect sec;
-        int sx = g_winX, sy = g_winY, sw = g_winW, sh = g_winH, sm = g_winMax;
-        LoadGeometry(3);
-        sec = ClockSecondsRect();
-        g_winX = sx; g_winY = sy; g_winW = sw; g_winH = sh; g_winMax = sm;
-        if (utc == 0) {
-            utc = time(NULL);
-        }
-        CairoNow(utc, &lt, NULL);
-        FormatHms(&lt, line, sizeof(line));
-        DrawTextCentered(line, sec.x + sec.w / 2, sec.y + 2, 4, 4, C_TEXT);
-    }
     DrawPointer(g_ptrX, g_ptrY);
 }
 
@@ -3633,7 +3623,15 @@ static struct Rect HitRect(int kind, int index)
         case HIT_MAXIMIZE: r = MaximizeRect(); break;
         case HIT_EXIT: r = ExitRect(); break;
         case HIT_DOCK:
-            if (index >= 0 && index < APP_COUNT) r = DockRect(index);
+            if (index >= 0 && index < APP_COUNT) {
+                r = DockRect(index);
+                /* include the hover tooltip above the dock, or it is never
+                 * painted on entry and never erased on exit */
+                r.x -= 44;
+                r.y = TASKBAR_Y - 38;
+                r.w += 88;
+                r.h = TASKBAR_H + 38;
+            }
             break;
         case HIT_TITLE: r = TitleRect(); break;
         case HIT_LIST: r = ListButtonRect(); break;
