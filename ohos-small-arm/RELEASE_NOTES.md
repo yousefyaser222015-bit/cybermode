@@ -1,4 +1,39 @@
-# Cybermode V13 — multitasking windows
+# Cybermode V14 — boot splash, dark theme, Terminal, Browser, Calendar, Tasks
+
+- **Boot splash**: Cybermode logo with staged progress (clock/storage,
+  settings/apps, connectivity probe, ready) for about a second, then the
+  desktop. Published as finished rectangles like every frame; no flicker.
+- **Familiar dark theme**: graphite greys with Windows-blue accent instead of
+  the navy/teal palette, closer to Windows 11 Dark / GNOME Adwaita Dark.
+- **Straight, even type**: one advance per size, one baseline (descenders for
+  g/j/p/q/y), full symbol set for terminal and addresses, vertically centred
+  button text everywhere.
+- **Ten built-in apps**: Notes, Calculator, Files, Clock, System, Settings,
+  plus new Terminal, Browser, Calendar and Tasks. Dock at the bottom with ten
+  slots, 5x2 START grid, six pinned desktop shortcuts, keys 1-0.
+- **Terminal**: Unix-style commands on the real local filesystem — help, ls,
+  cd, pwd, cat, echo, clear, uname, ps, free, df, date, whoami, su, exit,
+  apps — with history (up/down), Ctrl+C/Ctrl+L and scrolling. `su` switches
+  the prompt to root (simulated; uid unchanged, and it says so).
+- **cypkg**: local package manager — list/info/install/remove of data
+  bundles, registry and manifests persisted in `/storage/data`.
+- **Browser**: offline `cybermode://` page viewer with address bar, back/
+  forward/home, clickable links and an explicit offline page for web URLs.
+- **Calendar** month view and **Tasks** persistent to-do list.
+- **Connectivity settings**: Wi-Fi/Bluetooth preference toggles saved across
+  reboot, with a hardware probe that honestly reports no radio/controller
+  in this image (QEMU attaches no NIC or radio). Nothing connects yet.
+- **.hap support (preparatory)**: Files recognises `.hap`, shows package
+  info and ZIP entries, and INSTALL copies + registers it. No HAP runtime,
+  ability loader or signature check exists in this image; packages do not
+  execute. A demo.hap is seeded on first boot so this can be tried at once.
+- Multitasking, overlapping windows, damage-driven repaint and silent idle
+  are unchanged; the surprise stays behind the V14 badge.
+
+Limits, unchanged and explicit: no guest networking, Wi-Fi, Bluetooth,
+Internet, DNS, JavaScript, ArkUI/WebView, HAP execution, system shell, real
+root, Arabic text shaping, host clipboard or sound.
+
 
 V13 turns the single visible window into a real multitasking desktop and
 fixes the black gaps and inconsistent text reported in V12.

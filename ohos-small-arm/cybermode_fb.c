@@ -54,44 +54,47 @@
 #define FB_SIZE (STRIDE * HEIGHT)
 
 /* palette, 0x00RRGGBB */
-#define C_BG 0x000B1B2Eu
-#define C_BG2 0x0012253Du
-#define C_PANEL 0x00162A40u
-#define C_PANEL_HI 0x001F3A56u
-#define C_TILE 0x001B3149u
-#define C_TILE_HI 0x002A4A68u
-#define C_EDGE 0x002E5070u
-#define C_EDGE_HI 0x00427396u
+#define C_BG 0x00191B1Fu
+#define C_BG2 0x001E2126u
+#define C_PANEL 0x0024272Du
+#define C_PANEL_HI 0x002E3238u
+#define C_TILE 0x002B2F36u
+#define C_TILE_HI 0x003A3F47u
+#define C_EDGE 0x003D434Cu
+#define C_EDGE_HI 0x00565E69u
 /* the accent is a setting, so these two are variables, not constants */
-#define C_ACCENT_CYAN 0x0019D2C8u
-#define C_ACCENT_CYAN_D 0x000E7C77u
-#define C_ACCENT_AMBER 0x00E8A33Du
-#define C_ACCENT_AMBER_D 0x008A5E1Eu
-#define C_ACCENT_GREEN 0x0054D96Bu
-#define C_ACCENT_GREEN_D 0x002A7A38u
+#define C_ACCENT_CYAN 0x004CC2FFu
+#define C_ACCENT_CYAN_D 0x002D7DCCu
+#define C_ACCENT_AMBER 0x00FFB900u
+#define C_ACCENT_AMBER_D 0x00B57F00u
+#define C_ACCENT_GREEN 0x006CCB5Fu
+#define C_ACCENT_GREEN_D 0x003E8E41u
 static uint32_t C_ACCENT = C_ACCENT_CYAN;
 static uint32_t C_ACCENT_D = C_ACCENT_CYAN_D;
-#define C_TEXT 0x00EAF6F5u
-#define C_MUTED 0x009DB8C4u
-#define C_DIM 0x007294A6u
-#define C_WARN 0x00E0A030u
-#define C_HOLE 0x000B1B2Eu
-#define C_SHADOW 0x000A1828u
-#define C_TITLE 0x001C3450u
-#define C_TITLE_HI 0x002C4E70u
-#define C_DANGER 0x00D9564Au
-#define C_DANGER_D 0x007A2A24u
-#define C_GLASS 0x001E3A56u
-#define C_GLASS_HI 0x002C5074u
-#define C_GLOW 0x00165A6Eu
+static uint32_t C_ACCENT_TEXT = 0x007FD4FFu; /* light accent for text on dark */
+#define C_TEXT 0x00F5F7FAu
+#define C_MUTED 0x00B8C0CCu
+#define C_DIM 0x008A94A3u
+#define C_WARN 0x00FFB900u
+#define C_HOLE 0x00191B1Fu
+#define C_SHADOW 0x0005070Au
+#define C_TITLE 0x00202329u
+#define C_TITLE_HI 0x002C3037u
+#define C_DANGER 0x00C42B1Cu
+#define C_DANGER_D 0x008E1F14u
+#define C_GLASS 0x00262A31u
+#define C_GLASS_HI 0x00343A43u
+#define C_GLOW 0x001D2B3Au
 
 /* one identity colour per app, used for its icon tile everywhere the app
  * appears (desktop, launcher, taskbar, title bar). Drawn from primitives only,
  * so the desktop still carries no image assets. */
-static const uint32_t kAppColor[6] = {0x0019D2C8u, 0x00E8A33Du, 0x0054D96Bu,
-                                      0x008B7CF6u, 0x004DA3FFu, 0x00F06BA8u};
-static const uint32_t kAppColorDark[6] = {0x00124E55u, 0x005C4218u, 0x001E5229u,
-                                          0x00373066u, 0x001E4066u, 0x005C2A45u};
+static const uint32_t kAppColor[10] = {0x004CC2FFu, 0x00FF8C42u, 0x00FFD966u, 0x00B4A0FFu,
+                                       0x006CCB5Fu, 0x00A6B8CCu, 0x007EE787u, 0x0058A6FFu,
+                                       0x00FF7B72u, 0x00F2CC60u};
+static const uint32_t kAppColorDark[10] = {0x001E3442u, 0x003A2A1Au, 0x003A3418u, 0x002E2A45u,
+                                           0x0022381Fu, 0x002A3138u, 0x001C3325u, 0x001E2E42u,
+                                           0x00382A2Au, 0x003A3319u};
 
 struct Rect {
     int x;
@@ -622,8 +625,12 @@ static int g_filePreviewError = 0;
 #define SCREEN_CLOCK 4
 #define SCREEN_SYSTEM 5
 #define SCREEN_SETTINGS 6
+#define SCREEN_TERMINAL 7
+#define SCREEN_BROWSER 8
+#define SCREEN_CALENDAR 9
+#define SCREEN_TASKS 10
 
-#define APP_COUNT 6
+#define APP_COUNT 10
 #define SHORTCUT_COUNT 6
 
 static int g_screen = SCREEN_HOME;
@@ -653,6 +660,11 @@ static int g_hover = -1; /* hovered launcher tile, -1 for none */
 #define HIT_EXIT 17
 #define HIT_RESIZE 18
 #define HIT_WINDOW 19 /* window body: focus only */
+#define HIT_HAP 20
+#define HIT_BROWSER 21
+#define HIT_TASK 22
+#define HIT_CAL 23
+#define HIT_TAB 24
 
 static int g_hitKind = HIT_NONE;
 static int g_hitIndex = -1;
@@ -672,7 +684,7 @@ static int g_fullDirty = 1;
 /* the start menu is a popup over the desktop */
 static int g_menuOpen = 0;
 
-/* a small celebration card hidden behind the desktop V13 badge */
+/* a small celebration card hidden behind the desktop V14 badge */
 static int g_surpriseOpen = 0;
 
 /* the window can be dragged by its title bar; this is where it sits now */
@@ -689,34 +701,34 @@ static int g_winMax = 0;
  * window is visible at a time (there is still no compositor), but the dock
  * shows all six apps with running indicators, clicking a running app
  * restores it, and clicking the active app minimises it. */
-static int g_running[APP_COUNT] = {0, 0, 0, 0, 0, 0};
-static int g_minimized[APP_COUNT] = {0, 0, 0, 0, 0, 0};
-static int g_appX[APP_COUNT] = {80, 196, 116, 140, 104, 92};
-static int g_appY[APP_COUNT] = {56, 68, 76, 62, 84, 70};
-static int g_appW[APP_COUNT] = {800, 620, 800, 780, 800, 800};
-static int g_appH[APP_COUNT] = {320, 320, 320, 320, 320, 320};
+static int g_running[APP_COUNT] = {0,0,0,0,0,0,0,0,0,0};
+static int g_minimized[APP_COUNT] = {0,0,0,0,0,0,0,0,0,0};
+static int g_appX[APP_COUNT] = {80,196,116,140,104,92,72,88,150,120};
+static int g_appY[APP_COUNT] = {56,68,76,62,84,70,60,66,72,64};
+static int g_appW[APP_COUNT] = {800,620,800,780,800,800,820,840,700,760};
+static int g_appH[APP_COUNT] = {320,320,320,320,320,320,330,340,330,320};
 /* smallest size each app's fixed layout survives; resize stops here */
-static const int kAppHomeX[APP_COUNT] = {80, 196, 116, 140, 104, 92};
-static const int kAppHomeY[APP_COUNT] = {56, 68, 76, 62, 84, 70};
-static const int kAppHomeW[APP_COUNT] = {800, 620, 800, 780, 800, 800};
-static const int kAppMinW[APP_COUNT] = {760, 520, 760, 740, 780, 760};
-static const int kAppMinH[APP_COUNT] = {300, 300, 300, 300, 300, 300};
-static int g_appMax[APP_COUNT] = {0, 0, 0, 0, 0, 0};
+static const int kAppHomeX[APP_COUNT] = {80,196,116,140,104,92,72,88,150,120};
+static const int kAppHomeY[APP_COUNT] = {56,68,76,62,84,70,60,66,72,64};
+static const int kAppHomeW[APP_COUNT] = {800,620,800,780,800,800,820,840,700,760};
+static const int kAppMinW[APP_COUNT] = {760,520,760,740,780,760,700,720,640,680};
+static const int kAppMinH[APP_COUNT] = {300,300,300,300,300,300,300,300,300,300};
+static int g_appMax[APP_COUNT] = {0,0,0,0,0,0,0,0,0,0};
 /* normal (unmaximised) geometry, kept apart so maximising can store the
  * full-desktop geometry in g_appX/Y/W/H without losing the restore size */
-static int g_appNormX[APP_COUNT] = {80, 196, 116, 140, 104, 92};
-static int g_appNormY[APP_COUNT] = {56, 68, 76, 62, 84, 70};
-static int g_appNormW[APP_COUNT] = {800, 620, 800, 780, 800, 800};
-static int g_appNormH[APP_COUNT] = {320, 320, 320, 320, 320, 320};
+static int g_appNormX[APP_COUNT] = {80,196,116,140,104,92,72,88,150,120};
+static int g_appNormY[APP_COUNT] = {56,68,76,62,84,70,60,66,72,64};
+static int g_appNormW[APP_COUNT] = {800,620,800,780,800,800,820,840,700,760};
+static int g_appNormH[APP_COUNT] = {320,320,320,320,320,320,330,340,330,320};
 
-/* V13 multitasking: every running, non-minimised app has a real window on
+/* V14 multitasking: every running, non-minimised app has a real window on
  * the desktop at the same time. g_z lists the visible windows bottom to
  * top; the top one holds the focus (g_focus, mirrored into g_screen for the
  * status bar and keyboard routing). DrawScene paints the desktop, then the
  * windows in z order into the off-screen frame, so an upper window always
  * covers what is below it and dragging it repaints the exposed strip from
  * the composed scene -- no black gaps, no flicker. */
-static int g_z[APP_COUNT] = {0, 0, 0, 0, 0, 0};
+static int g_z[APP_COUNT] = {0,0,0,0,0,0,0,0,0,0};
 static int g_zCount = 0;
 static int g_animApp = -1;
 
@@ -748,6 +760,12 @@ static int g_switchSel = -1;
 static int g_accentSel = ACCENT_CYAN;
 static int g_clock24 = 1;
 static int g_showCards = 1;
+static int g_wifiPref = 0;
+static int g_btPref = 0;
+static int g_settingsTab = 0; /* 0 general, 1 connectivity */
+static int g_netIfaces = -1;  /* -1 not probed, else interface count */
+static int g_wifiHw = 0;
+static int g_btHw = 0;
 
 /* live system facts for the System page, read from /proc when the page is opened */
 static unsigned long g_memTotalKb;
@@ -808,54 +826,54 @@ static void SysInfoRefresh(void)
 
 struct Glyph {
     char c;
-    uint8_t rows[7];
+    uint8_t rows[8];
 };
 
 static const struct Glyph kGlyphs[] = {
-    {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
-    {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
-    {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}},
-    {'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
-    {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
-    {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
-    {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}},
-    {'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
-    {'I', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1F}},
-    {'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}},
-    {'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}},
-    {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
-    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
-    {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
-    {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
-    {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
-    {'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}},
-    {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
-    {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
-    {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
-    {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
-    {'V', {0x11, 0x11, 0x11, 0x11, 0x0A, 0x0A, 0x04}},
-    {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11}},
-    {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
-    {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
-    {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
-    {'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}},
-    {'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
-    {'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
-    {'3', {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}},
-    {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
-    {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
-    {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
-    {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
-    {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
-    {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
-    {' ', {0, 0, 0, 0, 0, 0, 0}},
+    {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0x00}},
+    {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E, 0x00}},
+    {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E, 0x00}},
+    {'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E, 0x00}},
+    {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F, 0x00}},
+    {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10, 0x00}},
+    {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F, 0x00}},
+    {'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0x00}},
+    {'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x00}},
+    {'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C, 0x00}},
+    {'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11, 0x00}},
+    {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F, 0x00}},
+    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11, 0x00}},
+    {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11, 0x00}},
+    {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E, 0x00}},
+    {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10, 0x00}},
+    {'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D, 0x00}},
+    {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11, 0x00}},
+    {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E, 0x00}},
+    {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00}},
+    {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E, 0x00}},
+    {'V', {0x11, 0x11, 0x11, 0x11, 0x0A, 0x0A, 0x04, 0x00}},
+    {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11, 0x00}},
+    {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11, 0x00}},
+    {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04, 0x00}},
+    {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F, 0x00}},
+    {'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E, 0x00}},
+    {'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x00}},
+    {'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F, 0x00}},
+    {'3', {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E, 0x00}},
+    {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02, 0x00}},
+    {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E, 0x00}},
+    {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E, 0x00}},
+    {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08, 0x00}},
+    {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E, 0x00}},
+    {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C, 0x00}},
+    {' ', {0, 0, 0, 0, 0, 0, 0, 0}},
     {'-', {0, 0, 0, 0x1F, 0, 0, 0}},
     {'.', {0, 0, 0, 0, 0, 0x0C, 0x0C}},
     {':', {0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0}},
-    {'/', {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10}},
-    {'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}},
-    {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}},
-    {'#', {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A}},
+    {'/', {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10, 0x00}},
+    {'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02, 0x00}},
+    {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08, 0x00}},
+    {'#', {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A, 0x00}},
     {'+', {0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0}},
     {'*', {0, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0}},
     {'=', {0, 0, 0x1F, 0, 0x1F, 0, 0}},
@@ -863,37 +881,50 @@ static const struct Glyph kGlyphs[] = {
     {'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04}},
     {'!', {0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04}},
     {'a', {0, 0, 0x0E, 0x01, 0x0F, 0x11, 0x0F}},
-    {'b', {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E}},
+    {'b', {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E, 0x00}},
     {'c', {0, 0, 0x0E, 0x11, 0x10, 0x11, 0x0E}},
-    {'d', {0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F}},
+    {'d', {0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F, 0x00}},
     {'e', {0, 0, 0x0E, 0x11, 0x1F, 0x10, 0x0E}},
-    {'f', {0x06, 0x08, 0x1E, 0x08, 0x08, 0x08, 0x08}},
-    {'g', {0, 0, 0x0F, 0x11, 0x0F, 0x01, 0x0E}},
-    {'h', {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11}},
+    {'f', {0x06, 0x08, 0x1E, 0x08, 0x08, 0x08, 0x08, 0x00}},
+    {'g', {0, 0, 0x0F, 0x11, 0x0F, 0x01, 0x0E, 0x0E}},
+    {'h', {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11, 0x00}},
     {'i', {0x04, 0, 0x0C, 0x04, 0x04, 0x04, 0x0E}},
-    {'j', {0x02, 0, 0x06, 0x02, 0x02, 0x12, 0x0C}},
-    {'k', {0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12}},
-    {'l', {0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+    {'j', {0x02, 0, 0x06, 0x02, 0x02, 0x02, 0x12, 0x0C}},
+    {'k', {0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12, 0x00}},
+    {'l', {0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x00}},
     {'m', {0, 0, 0x1A, 0x15, 0x15, 0x15, 0x15}},
     {'n', {0, 0, 0x16, 0x19, 0x11, 0x11, 0x11}},
     {'o', {0, 0, 0x0E, 0x11, 0x11, 0x11, 0x0E}},
-    {'p', {0, 0, 0x1E, 0x11, 0x1E, 0x10, 0x10}},
-    {'q', {0, 0, 0x0D, 0x13, 0x0F, 0x01, 0x01}},
+    {'p', {0, 0, 0x1E, 0x11, 0x1E, 0x10, 0x10, 0x10}},
+    {'q', {0, 0, 0x0D, 0x13, 0x0F, 0x01, 0x01, 0x01}},
     {'r', {0, 0, 0x16, 0x19, 0x10, 0x10, 0x10}},
     {'s', {0, 0, 0x0F, 0x10, 0x0E, 0x01, 0x1E}},
-    {'t', {0x08, 0x08, 0x1E, 0x08, 0x08, 0x09, 0x06}},
+    {'t', {0x08, 0x08, 0x1E, 0x08, 0x08, 0x09, 0x06, 0x00}},
     {'u', {0, 0, 0x11, 0x11, 0x11, 0x13, 0x0D}},
     {'v', {0, 0, 0x11, 0x11, 0x11, 0x0A, 0x04}},
     {'w', {0, 0, 0x11, 0x15, 0x15, 0x15, 0x0A}},
     {'x', {0, 0, 0x11, 0x0A, 0x04, 0x0A, 0x11}},
-    {'y', {0, 0, 0x11, 0x11, 0x0F, 0x01, 0x0E}},
+    {'y', {0, 0, 0x11, 0x11, 0x0F, 0x01, 0x0E, 0x0E}},
     {'z', {0, 0, 0x1F, 0x02, 0x04, 0x08, 0x1F}},
     {',', {0, 0, 0, 0, 0, 0x0C, 0x04}},
     {';', {0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0x04}},
-    {'(', {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}},
-    {')', {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}},
-    {'%', {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03}},
-    {'@', {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E}},
+    {'(', {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02, 0x00}},
+    {')', {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08, 0x00}},
+    {'%', {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03, 0x00}},
+    {'@', {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E, 0x00}},
+    {'$', {0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04, 0x00}},
+    {'&', {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D, 0x00}},
+    {'\\', {0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01, 0x00}},
+    {'|', {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00}},
+    {'~', {0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00}},
+    {'`', {0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00}},
+    {'^', {0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00}},
+    {'[', {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E, 0x00}},
+    {']', {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E, 0x00}},
+    {'{', {0x02, 0x04, 0x04, 0x18, 0x04, 0x04, 0x02, 0x00}},
+    {'}', {0x08, 0x04, 0x04, 0x03, 0x04, 0x04, 0x08, 0x00}},
+    {'\'', {0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00}},
+    {'"', {0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00}},
 };
 
 static const uint8_t *Glyph(char c)
@@ -904,16 +935,25 @@ static const uint8_t *Glyph(char c)
             return kGlyphs[i].rows;
         }
     }
-    return kGlyphs[36].rows;
+    return Glyph('?');
 }
 
+/* V14 type system: one advance per size (gap == scale), one baseline
+ * (row 6 of 8, descenders in row 7), sizes 2/3/4/6 only. The old free
+ * gap argument is kept for call-site compatibility and ignored, so every
+ * label on screen shares the same rhythm and baseline. */
 static int TextWidth(const char *s, int scale, int gap)
 {
     int n = 0;
+    (void)gap;
     while (s[n] != '\0') {
         n++;
     }
-    return n > 0 ? n * (5 * scale + gap) - gap : 0;
+    return n > 0 ? n * 6 * scale - scale : 0;
+}
+static int TextHeight(int scale)
+{
+    return 8 * scale;
 }
 
 /* One glyph row drawn as runs of set pixels: a handful of spans instead of one
@@ -923,6 +963,7 @@ static void DrawText(const char *s, int x, int y, int scale, int gap, uint32_t c
     uint32_t px = Swap(color);
     int cx = x;
     const char *p;
+    gap = scale; /* uniform advance, see TextWidth */
     if (scale <= 0) {
         return;
     }
@@ -936,7 +977,7 @@ static void DrawText(const char *s, int x, int y, int scale, int gap, uint32_t c
         if (cx >= g_clipX + g_clipW) {
             return;
         }
-        for (r = 0; r < 7; r++) {
+        for (r = 0; r < 8; r++) {
             int c = 0;
             uint8_t bits = rows[r];
             while (c < 5) {
@@ -967,6 +1008,27 @@ static void DrawTextCentered(const char *s, int cx, int y, int scale, int gap, u
 static void DrawTextRight(const char *s, int right, int y, int scale, int gap, uint32_t color)
 {
     DrawText(s, right - TextWidth(s, scale, gap), y, scale, gap, color);
+}
+
+/* Draw with the baseline (bottom of row 6) on `baseline`: every label that
+ * shares a baseline value sits on exactly the same line. */
+static void DrawTextBaseline(const char *s, int x, int baseline, int scale, uint32_t color)
+{
+    DrawText(s, x, baseline - 7 * scale, scale, scale, color);
+}
+
+/* Vertically centred in a rect, horizontally per align (-1 left, 0 centre,
+ * 1 right): buttons and rows all centre text the same way. */
+static void DrawTextInRect(const char *s, struct Rect r, int align, int scale, uint32_t color)
+{
+    int y = r.y + (r.h - TextHeight(scale)) / 2;
+    if (align < 0) {
+        DrawText(s, r.x + 10, y, scale, scale, color);
+    } else if (align > 0) {
+        DrawTextRight(s, r.x + r.w - 10, y, scale, scale, color);
+    } else {
+        DrawTextCentered(s, r.x + r.w / 2, y, scale, scale, color);
+    }
 }
 
 /* ---------- icons ----------
@@ -1073,6 +1135,42 @@ static void IconSettings(int x, int y, int s, uint32_t ink, uint32_t hole)
     }
 }
 
+static void IconTerminal(int x, int y, int s, uint32_t ink, uint32_t hole)
+{
+    FillRoundRect(x + U(8, s), y + U(12, s), U(84, s), U(76, s), U(8, s), ink);
+    ThickLine(x + U(24, s), y + U(34, s), x + U(42, s), y + U(50, s), U(9, s), hole);
+    ThickLine(x + U(42, s), y + U(50, s), x + U(24, s), y + U(66, s), U(9, s), hole);
+    FillRect(x + U(50, s), y + U(62, s), U(26, s), U(8, s), hole);
+}
+static void IconBrowser(int x, int y, int s, uint32_t ink, uint32_t hole)
+{
+    int cx = x + s / 2;
+    int cy = y + s / 2;
+    RingCircle(cx, cy, U(44, s), U(9, s), ink);
+    ThickLine(cx - U(44, s), cy, cx + U(44, s), cy, U(7, s), ink);
+    ThickLine(cx, cy - U(44, s), cx, cy + U(44, s), U(7, s), ink);
+    (void)hole;
+}
+static void IconCalendar(int x, int y, int s, uint32_t ink, uint32_t hole)
+{
+    int row, col;
+    FillRoundRect(x + U(10, s), y + U(14, s), U(80, s), U(74, s), U(8, s), ink);
+    FillRect(x + U(10, s), y + U(14, s), U(80, s), U(18, s), hole);
+    for (row = 0; row < 3; row++)
+        for (col = 0; col < 4; col++)
+            FillRoundRect(x + U(20 + col * 17, s), y + U(42 + row * 15, s), U(10, s), U(8, s), U(2, s), hole);
+}
+static void IconTasks(int x, int y, int s, uint32_t ink, uint32_t hole)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        int cy = y + U(26 + i * 24, s);
+        RingCircle(x + U(24, s), cy, U(10, s), U(7, s), ink);
+        FillRect(x + U(44, s), cy - U(4, s), U(42, s), U(8, s), ink);
+    }
+    ThickLine(x + U(18, s), y + U(26, s), x + U(23, s), y + U(31, s), U(7, s), hole);
+    ThickLine(x + U(23, s), y + U(31, s), x + U(31, s), y + U(20, s), U(7, s), hole);
+}
 static void DrawAppIcon(int app, int x, int y, int s, uint32_t ink, uint32_t hole)
 {
     switch (app) {
@@ -1082,6 +1180,10 @@ static void DrawAppIcon(int app, int x, int y, int s, uint32_t ink, uint32_t hol
         case 3: IconClock(x, y, s, ink, hole); break;
         case 4: IconSystem(x, y, s, ink, hole); break;
         case 5: IconSettings(x, y, s, ink, hole); break;
+        case 6: IconTerminal(x, y, s, ink, hole); break;
+        case 7: IconBrowser(x, y, s, ink, hole); break;
+        case 8: IconCalendar(x, y, s, ink, hole); break;
+        case 9: IconTasks(x, y, s, ink, hole); break;
         default: break;
     }
 }
@@ -1095,7 +1197,7 @@ static void DrawAppIconTile(int app, int x, int y, int s, int hot, int pressed)
     uint32_t dark;
     int inset;
     int off = pressed ? 1 : 0;
-    if (app < 0 || app > 5) {
+    if (app < 0 || app >= APP_COUNT) {
         return;
     }
     color = kAppColor[app];
@@ -1336,14 +1438,65 @@ static void ApplyAccent(int sel)
     if (sel == ACCENT_AMBER) {
         C_ACCENT = C_ACCENT_AMBER;
         C_ACCENT_D = C_ACCENT_AMBER_D;
+        C_ACCENT_TEXT = 0x00FFD166u;
     } else if (sel == ACCENT_GREEN) {
         C_ACCENT = C_ACCENT_GREEN;
         C_ACCENT_D = C_ACCENT_GREEN_D;
+        C_ACCENT_TEXT = 0x009BE38Fu;
     } else {
         C_ACCENT = C_ACCENT_CYAN;
         C_ACCENT_D = C_ACCENT_CYAN_D;
+        C_ACCENT_TEXT = 0x007FD4FFu;
     }
     g_accentSel = sel;
+}
+
+/* Connectivity probe: report only what the running image actually exposes.
+ * The QEMU command attaches no NIC or radio, so the honest result today is
+ * not-detected; if a future image adds virtio-net or a controller, the
+ * interface names appear here and the settings page reflects them. */
+static void ProbeConnectivity(void)
+{
+    DIR *d;
+    struct dirent *e;
+    g_netIfaces = 0;
+    g_wifiHw = 0;
+    g_btHw = 0;
+    d = opendir("/sys/class/net");
+    if (d != NULL) {
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            g_netIfaces++;
+            if (strstr(e->d_name, "wlan") != NULL || strstr(e->d_name, "wifi") != NULL) {
+                g_wifiHw = 1;
+            }
+        }
+        closedir(d);
+    } else {
+        FILE *f = fopen("/proc/net/dev", "r");
+        if (f != NULL) {
+            char line[160];
+            while (fgets(line, sizeof(line), f) != NULL) {
+                char *colon = strchr(line, ':');
+                if (colon != NULL) {
+                    g_netIfaces++;
+                    if (strstr(line, "wlan") != NULL) g_wifiHw = 1;
+                }
+            }
+            fclose(f);
+            if (g_netIfaces > 2) g_netIfaces -= 2; /* header lines have no colon; guard */
+        }
+    }
+    d = opendir("/sys/class/bluetooth");
+    if (d != NULL) {
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] != '.') g_btHw = 1;
+        }
+        closedir(d);
+    }
+    printf("cybermode: probe wifi=%s bluetooth=%s network-ifaces=%d\n",
+           g_wifiHw ? "detected" : "not-detected",
+           g_btHw ? "detected" : "not-detected", g_netIfaces);
 }
 
 static void LoadSettings(void)
@@ -1353,6 +1506,8 @@ static void LoadSettings(void)
     int accent = ACCENT_CYAN;
     int clock24 = 1;
     int cards = 1;
+    int wifi = 0;
+    int bt = 0;
 
     f = fopen(SETTINGS_PATH, "r");
     if (f != NULL) {
@@ -1369,6 +1524,10 @@ static void LoadSettings(void)
                 clock24 = (line[8] == '1');
             } else if (strncmp(line, "cards=", 6) == 0) {
                 cards = (line[6] == '1');
+            } else if (strncmp(line, "wifi=", 5) == 0) {
+                wifi = (line[5] == '1');
+            } else if (strncmp(line, "bluetooth=", 10) == 0) {
+                bt = (line[10] == '1');
             }
         }
         fclose(f);
@@ -1376,28 +1535,31 @@ static void LoadSettings(void)
     ApplyAccent(accent);
     g_clock24 = clock24;
     g_showCards = cards;
-    printf("cybermode: settings loaded accent=%s clock24=%d cards=%d\n", AccentName(g_accentSel),
-           g_clock24, g_showCards);
+    g_wifiPref = wifi;
+    g_btPref = bt;
+    printf("cybermode: settings loaded accent=%s clock24=%d cards=%d wifi_pref=%d bluetooth_pref=%d\n",
+           AccentName(g_accentSel), g_clock24, g_showCards, g_wifiPref, g_btPref);
 }
 
 static void SaveSettings(void)
 {
     FILE *f = fopen(SETTINGS_PATH, "w");
-    char want[128];
-    char back[128];
+    char want[256];
+    char back[256];
     size_t got = 0;
     if (f == NULL) {
         printf("cybermode: cannot save %s: %d\n", SETTINGS_PATH, errno);
         return;
     }
-    snprintf(want, sizeof(want), "accent=%s\nclock24=%d\ncards=%d\n", AccentName(g_accentSel),
-             g_clock24, g_showCards);
+    snprintf(want, sizeof(want),
+             "accent=%s\nclock24=%d\ncards=%d\nwifi=%d\nbluetooth=%d\n",
+             AccentName(g_accentSel), g_clock24, g_showCards, g_wifiPref, g_btPref);
     (void)fwrite(want, 1, strlen(want), f);
     fflush(f);
     fsync(fileno(f));
     fclose(f);
-    printf("cybermode: settings saved accent=%s clock24=%d cards=%d\n", AccentName(g_accentSel),
-           g_clock24, g_showCards);
+    printf("cybermode: settings saved accent=%s clock24=%d cards=%d wifi_pref=%d bluetooth_pref=%d\n",
+           AccentName(g_accentSel), g_clock24, g_showCards, g_wifiPref, g_btPref);
 
     /* read it back with a fresh open, so the log shows what the file really holds */
     f = fopen(SETTINGS_PATH, "r");
@@ -1407,12 +1569,8 @@ static void SaveSettings(void)
     }
     back[got] = '\0';
     {
-        char *nl = strchr(back, '\n');
-        if (nl != NULL) {
-            *nl = ' ';
-        }
-        nl = strchr(back, '\n');
-        if (nl != NULL) {
+        char *nl;
+        while ((nl = strchr(back, '\n')) != NULL) {
             *nl = ' ';
         }
     }
@@ -1430,6 +1588,19 @@ static void SetSetting(int index)
     } else if (index == 5 || index == 6) {
         g_showCards = (index == 5);
         printf("cybermode: setting cards %s\n", g_showCards ? "shown" : "hidden");
+    } else if (index == 7 || index == 8) {
+        g_wifiPref = (index == 8);
+        printf("cybermode: setting wifi-pref %s radio=%s\n", g_wifiPref ? "on" : "off",
+               g_wifiHw ? "detected" : "not-detected");
+    } else if (index == 9 || index == 10) {
+        g_btPref = (index == 10);
+        printf("cybermode: setting bluetooth-pref %s controller=%s\n",
+               g_btPref ? "on" : "off", g_btHw ? "detected" : "not-detected");
+    } else if (index == 11) {
+        ProbeConnectivity();
+        printf("cybermode: connectivity rescan wifi=%s bluetooth=%s ifaces=%d\n",
+               g_wifiHw ? "detected" : "not-detected",
+               g_btHw ? "detected" : "not-detected", g_netIfaces);
     } else {
         return;
     }
@@ -1625,28 +1796,23 @@ static char KeyCharacter(int code)
         44, 45, 46, 47, 48, 49, 50
     };
     static const char digits[10] = "1234567890";
+    static const char shifted[10] = "!@#$%^&*()";
     int i;
     if (code >= 2 && code <= 11) {
-        return digits[code - 2];
+        return g_shift ? shifted[code - 2] : digits[code - 2];
     }
-    if (code == 57) {
-        return ' ';
-    }
-    if (code == 12) {
-        return '-';
-    }
-    if (code == 52) {
-        return '.';
-    }
-    if (code == 51) {
-        return ',';
-    }
-    if (code == 39) {
-        return ';';
-    }
-    if (code == 53) {
-        return '/';
-    }
+    if (code == 57) return ' ';
+    if (code == 12) return g_shift ? '_' : '-';
+    if (code == 13) return g_shift ? '+' : '=';
+    if (code == 26) return g_shift ? '{' : '[';
+    if (code == 27) return g_shift ? '}' : ']';
+    if (code == 39) return g_shift ? ':' : ';';
+    if (code == 40) return g_shift ? '"' : '\'';
+    if (code == 41) return g_shift ? '~' : '`';
+    if (code == 43) return g_shift ? '|' : '\\';
+    if (code == 51) return g_shift ? '<' : ',';
+    if (code == 52) return g_shift ? '>' : '.';
+    if (code == 53) return g_shift ? '?' : '/';
     for (i = 0; i < 26; i++) {
         if (letterCodes[i] == code) {
             return g_shift ? letters[i] : (char)(letters[i] - 'A' + 'a');
@@ -1655,6 +1821,11 @@ static char KeyCharacter(int code)
     return '\0';
 }
 
+static void TermKey(int code);
+static void BrowserKey(int code);
+static void CalendarKey(int code);
+static void TasksKey(int code);
+static void CloseWindowApp(int app);
 static void AppKey(int code)
 {
     if (g_screen == 1) {
@@ -1668,6 +1839,14 @@ static void AppKey(int code)
                 NoteAdd(c);
             }
         }
+    } else if (g_screen == 7) {
+        TermKey(code);
+    } else if (g_screen == 8) {
+        BrowserKey(code);
+    } else if (g_screen == 9) {
+        CalendarKey(code);
+    } else if (g_screen == 10) {
+        TasksKey(code);
     } else if (g_screen == 2) {
         char c = KeyCharacter(code);
         if (c >= '0' && c <= '9') {
@@ -1748,6 +1927,33 @@ static void SortFiles(void)
     }
 }
 
+
+/* A tiny valid HAP (stored ZIP) seeded once so Files can recognise and
+ * inspect a real .hap package on a fresh image. */
+static const unsigned char kDemoHap[] = {80,75,3,4,20,0,0,0,0,0,44,158,143,93,128,220,50,107,57,0,0,0,57,0,0,0,11,0,0,0,109,111,100,117,108,101,46,106,115,111,110,123,34,109,111,100,117,108,101,34,58,123,34,110,97,109,101,34,58,34,100,101,109,111,34,44,34,116,121,112,101,34,58,34,101,110,116,114,121,34,44,34,118,101,114,115,105,111,110,34,58,34,49,46,48,34,125,125,80,75,3,4,20,0,0,0,0,0,44,158,143,93,74,196,19,210,45,0,0,0,45,0,0,0,19,0,0,0,101,116,115,47,112,97,103,101,115,47,73,110,100,101,120,46,101,116,115,64,69,110,116,114,121,32,64,67,111,109,112,111,110,101,110,116,32,115,116,114,117,99,116,32,73,110,100,101,120,32,123,32,98,117,105,108,100,40,41,32,123,125,32,125,80,75,3,4,20,0,0,0,0,0,44,158,143,93,26,65,191,21,3,0,0,0,3,0,0,0,29,0,0,0,114,101,115,111,117,114,99,101,115,47,98,97,115,101,47,109,101,100,105,97,47,105,99,111,110,46,112,110,103,80,78,71,80,75,1,2,20,3,20,0,0,0,0,0,44,158,143,93,128,220,50,107,57,0,0,0,57,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,128,1,0,0,0,0,109,111,100,117,108,101,46,106,115,111,110,80,75,1,2,20,3,20,0,0,0,0,0,44,158,143,93,74,196,19,210,45,0,0,0,45,0,0,0,19,0,0,0,0,0,0,0,0,0,0,0,128,1,98,0,0,0,101,116,115,47,112,97,103,101,115,47,73,110,100,101,120,46,101,116,115,80,75,1,2,20,3,20,0,0,0,0,0,44,158,143,93,26,65,191,21,3,0,0,0,3,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,128,1,192,0,0,0,114,101,115,111,117,114,99,101,115,47,98,97,115,101,47,109,101,100,105,97,47,105,99,111,110,46,112,110,103,80,75,5,6,0,0,0,0,3,0,3,0,197,0,0,0,254,0,0,0,0,0};
+static void EnsureDemoHap(void)
+{
+    char path[128];
+    FILE *f;
+    snprintf(path, sizeof(path), "%s/demo.hap", STORAGE_DIR);
+    f = fopen(path, "rb");
+    if (f != NULL) { fclose(f); return; }
+    f = fopen(path, "wb");
+    if (f == NULL) return;
+    (void)fwrite(kDemoHap, 1, sizeof(kDemoHap), f);
+    fclose(f);
+    printf("cybermode: seeded demo.hap bytes=%lu\n", (unsigned long)sizeof(kDemoHap));
+}
+static int IsHapName(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 4) return 0;
+    return name[n-4] == '.' &&
+           (name[n-3] == 'h' || name[n-3] == 'H') &&
+           (name[n-2] == 'a' || name[n-2] == 'A') &&
+           (name[n-1] == 'p' || name[n-1] == 'P');
+}
+
 static void LoadFiles(void)
 {
     DIR *dir = opendir(g_dir);
@@ -1776,7 +1982,8 @@ static void LoadFiles(void)
         snprintf(path, sizeof(path), "%s/%.55s", g_dir, g_fileNames[g_fileCount]);
         g_fileSizes[g_fileCount] = 0;
         if (stat(path, &st) == 0) {
-            g_fileTypes[g_fileCount] = S_ISDIR(st.st_mode) ? 'D' : 'F';
+            g_fileTypes[g_fileCount] = S_ISDIR(st.st_mode) ? 'D'
+                                       : (IsHapName(g_fileNames[g_fileCount]) ? 'H' : 'F');
             g_fileSizes[g_fileCount] = S_ISDIR(st.st_mode) ? 0 : (unsigned)st.st_size;
         } else {
             g_fileTypes[g_fileCount] = 'F';
@@ -1792,9 +1999,111 @@ static void LoadFiles(void)
      * order has to be in the serial log, not guessed. */
     for (i = 0; i < g_fileCount; i++) {
         printf("cybermode: files row %d %s %s\n", i,
-               g_fileTypes[i] == 'D' ? "dir" : (g_fileTypes[i] == 'U' ? "up" : "file"),
+               g_fileTypes[i] == 'D' ? "dir"
+               : (g_fileTypes[i] == 'U' ? "up" : (g_fileTypes[i] == 'H' ? "hap" : "file")),
                g_fileNames[i]);
     }
+}
+
+
+/* .hap recognition: a HAP is a ZIP package. We parse local file headers
+ * (bounded, no inflate) to list entries, and the installer copies the
+ * package into storage and registers it. There is no HAP runtime, ability
+ * loader or signature check in this image, and the UI says so. */
+static void HapInfoPreview(const char *path, const char *name)
+{
+    static unsigned char data[16384];
+    FILE *f = fopen(path, "rb");
+    size_t n = 0;
+    size_t off = 0;
+    int entries = 0;
+    int used = 0;
+    struct stat st;
+    long size = 0;
+    if (stat(path, &st) == 0) size = (long)st.st_size;
+    if (f != NULL) {
+        n = fread(data, 1, sizeof(data), f);
+        fclose(f);
+    }
+    used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                     "HAP PACKAGE (Huawei/OpenHarmony format)\n"
+                     "name: %s\nsize: %ld bytes\n", name, size);
+    if (n >= 4 && data[0] == 'P' && data[1] == 'K') {
+        used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                         "container: ZIP (PK) - entries:\n");
+        while (off + 30 <= n && entries < 12) {
+            unsigned nameLen, extraLen, compSize;
+            if (!(data[off] == 'P' && data[off+1] == 'K' &&
+                  data[off+2] == 3 && data[off+3] == 4)) break;
+            compSize = data[off+18] | (data[off+19] << 8) |
+                       (data[off+20] << 16) | ((unsigned)data[off+21] << 24);
+            nameLen = data[off+26] | (data[off+27] << 8);
+            extraLen = data[off+28] | (data[off+29] << 8);
+            if (off + 30 + nameLen > n || nameLen > 80) break;
+            used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                             "  %.*s (%u B)\n", (int)nameLen,
+                             (const char *)data + off + 30, compSize);
+            entries++;
+            off += 30 + nameLen + extraLen + compSize;
+        }
+        if (entries == 0) {
+            used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                             "  (no local entries parsed)\n");
+        }
+    } else {
+        used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                         "container: not a ZIP package\n");
+    }
+    snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+             "INSTALL copies + registers it. No HAP\n"
+             "runtime here: abilities will not run.\n");
+    g_filePreviewLen = strlen(g_filePreview);
+    g_filePreviewError = 0;
+    printf("cybermode: hap info %s entries=%d size=%ld\n", name, entries, size);
+}
+static void HapInstall(void)
+{
+    char src[192];
+    char dst[192];
+    char reg[128];
+    FILE *in;
+    FILE *out;
+    FILE *r;
+    unsigned char buf[1024];
+    size_t n;
+    long total = 0;
+    if (!IsHapName(g_filePreviewName)) return;
+    snprintf(src, sizeof(src), "%s/%.55s", g_dir, g_filePreviewName);
+    snprintf(dst, sizeof(dst), "%s/installed-%.55s", STORAGE_DIR, g_filePreviewName);
+    in = fopen(src, "rb");
+    out = fopen(dst, "wb");
+    if (in == NULL || out == NULL) {
+        if (in != NULL) fclose(in);
+        if (out != NULL) fclose(out);
+        Notify("HAP INSTALL FAILED");
+        printf("cybermode: hap install %s result=failed\n", g_filePreviewName);
+        return;
+    }
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        (void)fwrite(buf, 1, n, out);
+        total += (long)n;
+    }
+    fclose(in);
+    fflush(out);
+    fsync(fileno(out));
+    fclose(out);
+    snprintf(reg, sizeof(reg), "%s/installed.txt", STORAGE_DIR);
+    r = fopen(reg, "a");
+    if (r != NULL) {
+        fprintf(r, "%s %ld\n", g_filePreviewName, total);
+        fflush(r);
+        fsync(fileno(r));
+        fclose(r);
+    }
+    Notify("HAP REGISTERED (NO RUNTIME)");
+    snprintf(g_status, sizeof(g_status), "HAP %.20s", g_filePreviewName);
+    printf("cybermode: hap install %s result=registered bytes=%ld runtime=none\n",
+           g_filePreviewName, total);
 }
 
 static void OpenFilePreview(int index)
@@ -1809,6 +2118,13 @@ static void OpenFilePreview(int index)
     snprintf(g_filePreviewName, sizeof(g_filePreviewName), "%s", g_fileNames[index]);
     snprintf(path, sizeof(path), "%s/%.55s", g_dir, g_filePreviewName);
     g_filePreviewError = 0;
+    if (IsHapName(g_filePreviewName)) {
+        HapInfoPreview(path, g_filePreviewName);
+        g_filePreviewOpen = 1;
+        g_previewScroll = 0;
+        snprintf(g_status, sizeof(g_status), "HAP %.24s", g_filePreviewName);
+        return;
+    }
     fd = open(path, O_RDONLY, 0);
     if (fd < 0) {
         g_filePreviewError = 1;
@@ -1859,6 +2175,672 @@ static void EnterDir(int index)
     snprintf(g_status, sizeof(g_status), "DIR %s", AtRoot() ? "STORAGE" : g_dir + strlen(STORAGE_DIR) + 1);
     g_fullDirty = 1;
 }
+
+static const char *kAppNames[APP_COUNT];
+/* ================= V14 apps: Terminal, Browser, Calendar, Tasks =================
+ * All four are built into this process. The terminal is a Unix-style command
+ * console over the real local filesystem (/storage/data and /proc), not a
+ * system shell: there is no exec in this image, so commands are implemented
+ * here against the same POSIX calls Files already proves. su switches the
+ * session prompt only; the uid never changes and the console says so.
+ * The browser renders local cybermode:// pages; this image has no network
+ * interface, so http(s) addresses get an explicit offline page. */
+
+#define TERM_LINES 96
+#define TERM_COLS 72
+static char g_term[TERM_LINES][TERM_COLS + 1];
+static int g_termCount = 0;
+static char g_termInput[TERM_COLS + 1] = "";
+static int g_termInputLen = 0;
+static char g_termCwd[96] = STORAGE_DIR;
+static int g_termRoot = 0;
+static int g_termScroll = 0;
+static char g_termHist[16][TERM_COLS + 1];
+static int g_termHistCount = 0;
+static int g_termHistPos = -1;
+
+static void TermPrint(const char *line)
+{
+    int i;
+    if (g_termCount >= TERM_LINES) {
+        for (i = 1; i < TERM_LINES; i++) {
+            snprintf(g_term[i - 1], TERM_COLS + 1, "%s", g_term[i]);
+        }
+        g_termCount = TERM_LINES - 1;
+    }
+    snprintf(g_term[g_termCount], TERM_COLS + 1, "%.72s", line);
+    g_termCount++;
+    g_termScroll = 0;
+}
+static void TermPrintf(const char *fmt, const char *a, const char *b)
+{
+    char buf[160];
+    snprintf(buf, sizeof(buf), fmt, a, b);
+    TermPrint(buf);
+}
+static void TermWelcome(void)
+{
+    if (g_termCount > 0) return;
+    TermPrint("Cybermode console - Unix commands on local files");
+    TermPrint("Built-in interpreter, not a system shell. Type help.");
+    TermPrint("");
+}
+
+/* package registry: one installed package name per line, saved like settings */
+#define PKG_PATH STORAGE_DIR "/packages.txt"
+struct Pkg { const char *name; const char *ver; const char *desc; };
+static const struct Pkg kPkgs[] = {
+    {"hello-notes", "1.0", "Sample notes and templates"},
+    {"theme-pack", "1.2", "Extra accent themes (data)"},
+    {"wallpapers", "1.0", "Wallpaper data bundle"},
+    {"hap-tools", "0.9", "HAP package inspector data"},
+    {"unix-utils", "1.4", "Extra console command data"},
+    {"calendar-data", "1.0", "Holiday calendar data"},
+};
+#define PKG_COUNT 6
+static int PkgInstalled(const char *name)
+{
+    FILE *f = fopen(PKG_PATH, "r");
+    char line[64];
+    int found = 0;
+    if (f == NULL) return 0;
+    while (fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strcmp(line, name) == 0) found = 1;
+    }
+    fclose(f);
+    return found;
+}
+static void PkgSaveRegistry(const char *skip)
+{
+    /* rewrite registry keeping every installed package except `skip` */
+    char keep[PKG_COUNT][32];
+    int n = 0;
+    int i;
+    FILE *f;
+    for (i = 0; i < PKG_COUNT; i++) {
+        if (PkgInstalled(kPkgs[i].name) &&
+            (skip == NULL || strcmp(skip, kPkgs[i].name) != 0)) {
+            snprintf(keep[n], sizeof(keep[n]), "%s", kPkgs[i].name);
+            n++;
+        }
+    }
+    f = fopen(PKG_PATH, "w");
+    if (f == NULL) return;
+    for (i = 0; i < n; i++) {
+        fprintf(f, "%s\n", keep[i]);
+    }
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+}
+static const struct Pkg *PkgFind(const char *name)
+{
+    int i;
+    for (i = 0; i < PKG_COUNT; i++) {
+        if (strcmp(kPkgs[i].name, name) == 0) return &kPkgs[i];
+    }
+    return NULL;
+}
+static void Cypkg(const char *arg1, const char *arg2)
+{
+    int i;
+    char buf[128];
+    if (arg1 == NULL || strcmp(arg1, "list") == 0) {
+        TermPrint("cypkg - local data bundles (not HAP/native code)");
+        for (i = 0; i < PKG_COUNT; i++) {
+            snprintf(buf, sizeof(buf), "  %-14s %-5s %s %s", kPkgs[i].name, kPkgs[i].ver,
+                     PkgInstalled(kPkgs[i].name) ? "[installed]" : "           ",
+                     kPkgs[i].desc);
+            TermPrint(buf);
+        }
+        printf("cybermode: cypkg list\n");
+    } else if (strcmp(arg1, "info") == 0 && arg2 != NULL) {
+        const struct Pkg *p = PkgFind(arg2);
+        if (p == NULL) {
+            TermPrintf("cypkg: no such package: %s", arg2, "");
+        } else {
+            snprintf(buf, sizeof(buf), "%s %s - %s", p->name, p->ver, p->desc);
+            TermPrint(buf);
+            TermPrint(PkgInstalled(p->name) ? "status: installed (local data)"
+                                            : "status: not installed");
+        }
+    } else if (strcmp(arg1, "install") == 0 && arg2 != NULL) {
+        const struct Pkg *p = PkgFind(arg2);
+        if (p == NULL) {
+            TermPrintf("cypkg: no such package: %s", arg2, "");
+            printf("cybermode: cypkg install %s result=unknown\n", arg2);
+        } else if (PkgInstalled(p->name)) {
+            TermPrintf("%s is already installed", p->name, "");
+        } else {
+            FILE *f = fopen(PKG_PATH, "a");
+            char manifest[128];
+            FILE *m;
+            if (f != NULL) {
+                fprintf(f, "%s\n", p->name);
+                fflush(f);
+                fsync(fileno(f));
+                fclose(f);
+            }
+            snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt", STORAGE_DIR, p->name);
+            m = fopen(manifest, "w");
+            if (m != NULL) {
+                fprintf(m, "package %s\nversion %s\n%s\n", p->name, p->ver, p->desc);
+                fclose(m);
+            }
+            snprintf(buf, sizeof(buf), "installed %s %s (local data bundle)", p->name, p->ver);
+            TermPrint(buf);
+            printf("cybermode: cypkg install %s result=local-only\n", p->name);
+        }
+    } else if (strcmp(arg1, "remove") == 0 && arg2 != NULL) {
+        const struct Pkg *p = PkgFind(arg2);
+        if (p == NULL || !PkgInstalled(p->name)) {
+            TermPrintf("cypkg: not installed: %s", arg2, "");
+        } else {
+            char manifest[128];
+            PkgSaveRegistry(p->name);
+            snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt", STORAGE_DIR, p->name);
+            unlink(manifest);
+            TermPrintf("removed %s", p->name, "");
+            printf("cybermode: cypkg remove %s\n", p->name);
+        }
+    } else {
+        TermPrint("usage: cypkg list|info <pkg>|install <pkg>|remove <pkg>");
+    }
+}
+
+static int TermResolve(const char *arg, char *out, size_t len)
+{
+    /* resolve arg inside the storage jail; returns 0 when it would escape */
+    char tmp[160];
+    if (arg == NULL || arg[0] == '\0' || strcmp(arg, "~") == 0) {
+        snprintf(out, len, "%s", STORAGE_DIR);
+        return 1;
+    }
+    if (arg[0] == '/') {
+        snprintf(tmp, sizeof(tmp), "%s", arg);
+    } else {
+        snprintf(tmp, sizeof(tmp), "%s/%s", g_termCwd, arg);
+    }
+    /* collapse .. and . segments textually */
+    {
+        char parts[16][64];
+        int n = 0;
+        char *save = NULL;
+        char *tok = strtok_r(tmp, "/", &save);
+        int i;
+        size_t used = 0;
+        while (tok != NULL && n < 16) {
+            if (strcmp(tok, "..") == 0) {
+                if (n > 0) n--;
+            } else if (strcmp(tok, ".") != 0) {
+                snprintf(parts[n], sizeof(parts[n]), "%.63s", tok);
+                n++;
+            }
+            tok = strtok_r(NULL, "/", &save);
+        }
+        out[0] = '\0';
+        for (i = 0; i < n; i++) {
+            int w = snprintf(out + used, len - used, "/%s", parts[i]);
+            if (w < 0) break;
+            used += (size_t)w;
+            if (used >= len) break;
+        }
+        if (out[0] == '\0') snprintf(out, len, "/");
+    }
+    return strncmp(out, STORAGE_DIR, strlen(STORAGE_DIR)) == 0;
+}
+
+static void TermLs(const char *arg)
+{
+    char path[160];
+    DIR *d;
+    struct dirent *e;
+    int count = 0;
+    char buf[128];
+    if (!TermResolve(arg, path, sizeof(path))) {
+        TermPrint("ls: outside the storage jail");
+        return;
+    }
+    d = opendir(path);
+    if (d == NULL) {
+        TermPrintf("ls: cannot open %s", path, "");
+        return;
+    }
+    while ((e = readdir(d)) != NULL) {
+        char full[224];
+        struct stat st;
+        if (e->d_name[0] == '.') continue;
+        snprintf(full, sizeof(full), "%s/%.55s", path, e->d_name);
+        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(buf, sizeof(buf), "  %-28s <dir>", e->d_name);
+        } else if (stat(full, &st) == 0) {
+            snprintf(buf, sizeof(buf), "  %-28s %lu B", e->d_name,
+                     (unsigned long)st.st_size);
+        } else {
+            snprintf(buf, sizeof(buf), "  %s", e->d_name);
+        }
+        TermPrint(buf);
+        count++;
+    }
+    closedir(d);
+    if (count == 0) TermPrint("  (empty)");
+    printf("cybermode: terminal ls entries=%d\n", count);
+}
+static void TermCat(const char *arg)
+{
+    char path[160];
+    struct stat st;
+    FILE *f;
+    char line[128];
+    int lines = 0;
+    if (arg == NULL) {
+        TermPrint("usage: cat <file>");
+        return;
+    }
+    if (!TermResolve(arg, path, sizeof(path))) {
+        TermPrint("cat: outside the storage jail");
+        return;
+    }
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        TermPrintf("cat: not a regular file: %s", arg, "");
+        return;
+    }
+    f = fopen(path, "r");
+    if (f == NULL) {
+        TermPrintf("cat: cannot open %s", arg, "");
+        return;
+    }
+    while (lines < 40 && fgets(line, sizeof(line), f) != NULL) {
+        size_t i;
+        line[strcspn(line, "\r\n")] = '\0';
+        for (i = 0; line[i] != '\0'; i++) {
+            if ((unsigned char)line[i] < 32 || (unsigned char)line[i] > 126) line[i] = '?';
+        }
+        TermPrint(line);
+        lines++;
+    }
+    fclose(f);
+    if (lines >= 40) TermPrint("... (truncated at 40 lines)");
+    printf("cybermode: terminal cat %s lines=%d\n", arg, lines);
+}
+static void TermPs(void)
+{
+    DIR *d = opendir("/proc");
+    int shown = 0;
+    int i;
+    TermPrint("  PID  NAME");
+    if (d != NULL) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL && shown < 12) {
+            int numeric = e->d_name[0] >= '0' && e->d_name[0] <= '9';
+            if (!numeric) continue;
+            TermPrintf("  %-5s process", e->d_name, "");
+            shown++;
+        }
+        closedir(d);
+    }
+    if (shown == 0) {
+        TermPrint("     1  cybermode (desktop process)");
+        for (i = 0; i < APP_COUNT; i++) {
+            if (g_running[i]) {
+                char buf[96];
+                snprintf(buf, sizeof(buf), "  app  %s%s", kAppNames[i],
+                         g_minimized[i] ? " (minimized)" : "");
+                TermPrint(buf);
+            }
+        }
+    }
+}
+static void TermExec(char *cmdline)
+{
+    char *save = NULL;
+    char *cmd = strtok_r(cmdline, " \t", &save);
+    char *arg1 = strtok_r(NULL, " \t", &save);
+    char *arg2 = strtok_r(NULL, " \t", &save);
+    char buf[192];
+    if (cmd == NULL) return;
+    printf("cybermode: terminal cmd=%s\n", cmd);
+    if (strcmp(cmd, "help") == 0) {
+        TermPrint("help ls cd pwd cat echo clear uname ps free df date");
+        TermPrint("whoami su exit cypkg version apps");
+        TermPrint("cypkg list|info|install|remove <pkg>");
+    } else if (strcmp(cmd, "ls") == 0) {
+        TermLs(arg1);
+    } else if (strcmp(cmd, "pwd") == 0) {
+        TermPrint(g_termCwd);
+    } else if (strcmp(cmd, "cd") == 0) {
+        char path[160];
+        struct stat st;
+        if (arg1 == NULL || strcmp(arg1, "~") == 0) {
+            snprintf(g_termCwd, sizeof(g_termCwd), "%s", STORAGE_DIR);
+        } else if (TermResolve(arg1, path, sizeof(path)) &&
+                   stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(g_termCwd, sizeof(g_termCwd), "%.95s", path);
+        } else {
+            TermPrintf("cd: no such directory: %s", arg1, "");
+        }
+    } else if (strcmp(cmd, "cat") == 0) {
+        TermCat(arg1);
+    } else if (strcmp(cmd, "echo") == 0) {
+        /* re-join remaining words */
+        char out[128] = "";
+        char *w = arg1;
+        while (w != NULL) {
+            if (out[0] != '\0') strncat(out, " ", sizeof(out) - strlen(out) - 1);
+            strncat(out, w, sizeof(out) - strlen(out) - 1);
+            w = (w == arg1) ? arg2 : strtok_r(NULL, " \t", &save);
+            if (w == arg2) arg2 = NULL;
+        }
+        TermPrint(out);
+        printf("cybermode: terminal echo %s\n", out);
+    } else if (strcmp(cmd, "clear") == 0) {
+        g_termCount = 0;
+    } else if (strcmp(cmd, "uname") == 0) {
+        TermPrint("Cybermode V14 OpenHarmony-5.0.3 LiteOS-A arm_virt cortex-a7");
+    } else if (strcmp(cmd, "version") == 0) {
+        TermPrint("Cybermode V14 - OpenHarmony Small 5.0.3 - LiteOS-A");
+    } else if (strcmp(cmd, "ps") == 0) {
+        TermPs();
+    } else if (strcmp(cmd, "free") == 0) {
+        SysInfoRefreshInner(0);
+        if (g_memOk) {
+            snprintf(buf, sizeof(buf), "Mem: %lu MB total, %lu MB free",
+                     g_memTotalKb / 1024, g_memFreeKb / 1024);
+        } else {
+            snprintf(buf, sizeof(buf), "Mem: 1024 MB total (no /proc/meminfo)");
+        }
+        TermPrint(buf);
+    } else if (strcmp(cmd, "df") == 0) {
+        DIR *d = opendir(STORAGE_DIR);
+        unsigned long total = 0;
+        int files = 0;
+        if (d != NULL) {
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                char full[224];
+                struct stat st;
+                if (e->d_name[0] == '.') continue;
+                snprintf(full, sizeof(full), "%s/%.55s", STORAGE_DIR, e->d_name);
+                if (stat(full, &st) == 0 && S_ISREG(st.st_mode)) {
+                    total += (unsigned long)st.st_size;
+                    files++;
+                }
+            }
+            closedir(d);
+        }
+        snprintf(buf, sizeof(buf), "%s: %d files, %lu bytes used", STORAGE_DIR, files, total);
+        TermPrint(buf);
+    } else if (strcmp(cmd, "date") == 0) {
+        time_t now = RtcNow();
+        struct tm lt;
+        if (now == 0) now = time(NULL);
+        CairoNow(now, &lt, NULL);
+        snprintf(buf, sizeof(buf), "%s %02d %s %04d %02d:%02d:%02d CAIRO",
+                 kWday[lt.tm_wday % 7], lt.tm_mday, kMon[lt.tm_mon % 12],
+                 lt.tm_year + 1900, lt.tm_hour, lt.tm_min, lt.tm_sec);
+        TermPrint(buf);
+    } else if (strcmp(cmd, "whoami") == 0) {
+        TermPrint(g_termRoot ? "root (simulated session)" : "user");
+    } else if (strcmp(cmd, "su") == 0) {
+        g_termRoot = 1;
+        TermPrint("su: root prompt (simulated; uid and privileges unchanged)");
+        printf("cybermode: terminal su result=simulated uid-unchanged\n");
+    } else if (strcmp(cmd, "exit") == 0) {
+        if (g_termRoot) {
+            g_termRoot = 0;
+            TermPrint("logout");
+        } else {
+            CloseWindowApp(6);
+        }
+    } else if (strcmp(cmd, "apps") == 0) {
+        int i;
+        for (i = 0; i < APP_COUNT; i++) {
+            snprintf(buf, sizeof(buf), "  %-12s %s", kAppNames[i],
+                     g_running[i] ? "running" : "closed");
+            TermPrint(buf);
+        }
+    } else if (strcmp(cmd, "cypkg") == 0) {
+        Cypkg(arg1, arg2);
+    } else {
+        snprintf(buf, sizeof(buf), "%s: command not found (try help)", cmd);
+        TermPrint(buf);
+        printf("cybermode: terminal unknown-command %s\n", cmd);
+    }
+}
+static void TermSubmit(void)
+{
+    char prompt[128];
+    char cmd[TERM_COLS + 1];
+    const char *shown = g_termCwd;
+    if (strncmp(shown, STORAGE_DIR, strlen(STORAGE_DIR)) == 0) {
+        shown += strlen(STORAGE_DIR);
+        if (shown[0] == '\0') shown = "~";
+    }
+    snprintf(prompt, sizeof(prompt), "%s@cybermode:%s%s %s",
+             g_termRoot ? "root" : "user", shown, g_termRoot ? "#" : "$", g_termInput);
+    TermPrint(prompt);
+    snprintf(cmd, sizeof(cmd), "%s", g_termInput);
+    if (g_termInputLen > 0 && g_termHistCount < 16) {
+        snprintf(g_termHist[g_termHistCount], TERM_COLS + 1, "%s", g_termInput);
+        g_termHistCount++;
+    }
+    g_termHistPos = -1;
+    g_termInput[0] = '\0';
+    g_termInputLen = 0;
+    TermExec(cmd);
+}
+static void TermKey(int code)
+{
+    if (code == 28) {
+        TermSubmit();
+    } else if (code == 14) {
+        if (g_termInputLen > 0) g_termInput[--g_termInputLen] = '\0';
+    } else if (code == 103) { /* up: history */
+        if (g_termHistCount > 0) {
+            if (g_termHistPos < 0) g_termHistPos = g_termHistCount - 1;
+            else if (g_termHistPos > 0) g_termHistPos--;
+            snprintf(g_termInput, sizeof(g_termInput), "%s", g_termHist[g_termHistPos]);
+            g_termInputLen = (int)strlen(g_termInput);
+        }
+    } else if (code == 108) { /* down */
+        if (g_termHistPos >= 0 && g_termHistPos < g_termHistCount - 1) {
+            g_termHistPos++;
+            snprintf(g_termInput, sizeof(g_termInput), "%s", g_termHist[g_termHistPos]);
+        } else {
+            g_termHistPos = -1;
+            g_termInput[0] = '\0';
+        }
+        g_termInputLen = (int)strlen(g_termInput);
+    } else if (code == 104) {
+        g_termScroll += 6;
+    } else if (code == 109) {
+        g_termScroll = g_termScroll > 6 ? g_termScroll - 6 : 0;
+    } else if (g_ctrl && code == 46) { /* Ctrl+C */
+        TermPrint("^C");
+        g_termInput[0] = '\0';
+        g_termInputLen = 0;
+    } else if (g_ctrl && code == 38) { /* Ctrl+L */
+        g_termCount = 0;
+    } else {
+        char c = KeyCharacter(code);
+        if (c != '\0' && g_termInputLen < TERM_COLS - 8) {
+            g_termInput[g_termInputLen++] = c;
+            g_termInput[g_termInputLen] = '\0';
+        }
+    }
+}
+
+/* ---- Browser: local cybermode:// pages, explicit offline boundary ---- */
+struct Page { const char *url; const char *title; const char *body[10]; };
+static const struct Page kPages[] = {
+    {"cybermode://home", "Cybermode Home",
+     {"Welcome to Cybermode V14.", "This browser renders local pages only:",
+      "the image has no network interface.", "",
+      "Try the links below, or type an address.", "", "", "", "", ""}},
+    {"cybermode://about", "About Cybermode",
+     {"Cybermode is a desktop for OpenHarmony", "Small 5.0.3 on LiteOS-A, QEMU ARM virt.",
+      "Ten built-in apps, overlapping windows,", "a Unix-style console and cypkg.", "", "", "", "", "", ""}},
+    {"cybermode://help", "Help",
+     {"Terminal: type help for Unix commands.", "cypkg installs local data bundles.",
+      "Files recognises .hap packages.", "Settings shows connectivity probe results.",
+      "F3 switches windows. Esc closes.", "", "", "", "", ""}},
+    {"cybermode://apps", "Apps",
+     {"Notes, Calculator, Files, Clock, System,", "Settings, Terminal, Browser, Calendar,",
+      "Tasks. Open them from START or the dock.", "", "", "", "", "", "", ""}},
+};
+#define PAGE_COUNT 4
+static char g_browseUrl[64] = "cybermode://home";
+static char g_browseAddr[64] = "cybermode://home";
+static int g_browseAddrLen = 16;
+static int g_browseEditing = 0;
+static char g_browseHist[16][64];
+static int g_browseHistCount = 0;
+static int g_browseHistPos = -1;
+static int g_browseScroll = 0;
+static const struct Page *BrowseFind(const char *url)
+{
+    int i;
+    for (i = 0; i < PAGE_COUNT; i++) {
+        if (strcmp(kPages[i].url, url) == 0) return &kPages[i];
+    }
+    return NULL;
+}
+static void BrowseGo(const char *url, int push)
+{
+    char norm[64];
+    if (strncmp(url, "cybermode://", 12) == 0) {
+        snprintf(norm, sizeof(norm), "%.63s", url);
+    } else if (strstr(url, "://") != NULL) {
+        snprintf(norm, sizeof(norm), "%.63s", url);
+    } else {
+        snprintf(norm, sizeof(norm), "cybermode://%.50s", url);
+    }
+    snprintf(g_browseUrl, sizeof(g_browseUrl), "%s", norm);
+    snprintf(g_browseAddr, sizeof(g_browseAddr), "%s", norm);
+    g_browseAddrLen = (int)strlen(g_browseAddr);
+    g_browseEditing = 0;
+    g_browseScroll = 0;
+    if (push && g_browseHistCount < 16) {
+        if (g_browseHistPos >= 0) g_browseHistCount = g_browseHistPos + 1;
+        snprintf(g_browseHist[g_browseHistCount], 64, "%s", norm);
+        g_browseHistPos = g_browseHistCount;
+        g_browseHistCount++;
+    }
+    if (BrowseFind(norm) != NULL) {
+        printf("cybermode: browser open local=%s result=ok\n", norm);
+    } else if (strncmp(norm, "cybermode://", 12) == 0) {
+        printf("cybermode: browser open local=%s result=not-found\n", norm);
+    } else {
+        printf("cybermode: browser open %s result=offline-unsupported\n", norm);
+    }
+}
+static void BrowserKey(int code)
+{
+    if (code == 28) {
+        if (g_browseEditing) {
+            BrowseGo(g_browseAddr, 1);
+        } else {
+            g_browseEditing = 1;
+        }
+    } else if (code == 14) {
+        if (g_browseEditing && g_browseAddrLen > 0) {
+            g_browseAddr[--g_browseAddrLen] = '\0';
+        }
+    } else if (code == 108) {
+        g_browseScroll++;
+    } else if (code == 103) {
+        if (g_browseScroll > 0) g_browseScroll--;
+    } else {
+        char c = KeyCharacter(code);
+        if (c != '\0') {
+            if (!g_browseEditing) {
+                g_browseEditing = 1;
+                g_browseAddr[0] = '\0';
+                g_browseAddrLen = 0;
+            }
+            if (g_browseAddrLen < 62) {
+                g_browseAddr[g_browseAddrLen++] = c;
+                g_browseAddr[g_browseAddrLen] = '\0';
+            }
+        }
+    }
+}
+
+/* ---- Calendar ---- */
+static int g_calOffset = 0; /* months from current */
+static void CalendarKey(int code)
+{
+    if (code == 105) g_calOffset--;
+    else if (code == 106) g_calOffset++;
+    else if (code == 103) g_calOffset -= 12;
+    else if (code == 108) g_calOffset += 12;
+}
+
+/* ---- Tasks: persistent to-do list ---- */
+#define TASK_MAX 24
+static char g_tasks[TASK_MAX][56];
+static int g_taskDone[TASK_MAX];
+static int g_taskCount = 0;
+static char g_taskInput[56] = "";
+static int g_taskInputLen = 0;
+#define TASKS_PATH STORAGE_DIR "/tasks.txt"
+static void TasksLoad(void)
+{
+    FILE *f = fopen(TASKS_PATH, "r");
+    char line[80];
+    g_taskCount = 0;
+    if (f == NULL) return;
+    while (g_taskCount < TASK_MAX && fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] == '\0') continue;
+        g_taskDone[g_taskCount] = (line[0] == '1');
+        snprintf(g_tasks[g_taskCount], sizeof(g_tasks[0]), "%.55s",
+                 line[1] == ' ' ? line + 2 : line);
+        g_taskCount++;
+    }
+    fclose(f);
+}
+static void TasksSave(void)
+{
+    FILE *f = fopen(TASKS_PATH, "w");
+    int i;
+    if (f == NULL) return;
+    for (i = 0; i < g_taskCount; i++) {
+        fprintf(f, "%d %s\n", g_taskDone[i] ? 1 : 0, g_tasks[i]);
+    }
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+    printf("cybermode: tasks saved count=%d\n", g_taskCount);
+}
+static void TasksKey(int code)
+{
+    if (code == 28) {
+        if (g_taskInputLen > 0 && g_taskCount < TASK_MAX) {
+            snprintf(g_tasks[g_taskCount], sizeof(g_tasks[0]), "%s", g_taskInput);
+            g_taskDone[g_taskCount] = 0;
+            g_taskCount++;
+            g_taskInput[0] = '\0';
+            g_taskInputLen = 0;
+            TasksSave();
+        }
+    } else if (code == 14) {
+        if (g_taskInputLen > 0) g_taskInput[--g_taskInputLen] = '\0';
+    } else if (code == 111) { /* Delete: drop last */
+        if (g_taskCount > 0) {
+            g_taskCount--;
+            TasksSave();
+        }
+    } else {
+        char c = KeyCharacter(code);
+        if (c != '\0' && g_taskInputLen < 54) {
+            g_taskInput[g_taskInputLen++] = c;
+            g_taskInput[g_taskInputLen] = '\0';
+        }
+    }
+}
+
 /* ---------- layout ---------- */
 
 #define MARGIN 24
@@ -1885,9 +2867,9 @@ static void EnterDir(int index)
 #define START_W 104
 #define START_H 36
 #define MENU_X 8
-#define MENU_W 532
+#define MENU_W 664
 #define MENU_HEAD 78
-#define MENU_ITEM_W 164
+#define MENU_ITEM_W 122
 #define MENU_ITEM_H 96
 #define MENU_H (MENU_HEAD + 2 * MENU_ITEM_H + 18)
 #define MENU_Y (TASKBAR_Y - 12 - MENU_H)
@@ -1896,23 +2878,30 @@ static void EnterDir(int index)
 #define SHORTCUT_W 196
 #define SHORTCUT_H 56
 
-static const char *kAppNames[APP_COUNT] = {"NOTES",  "CALCULATOR", "FILES",
-                                           "CLOCK",  "SYSTEM",     "SETTINGS"};
-static const char *kAppShort[APP_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM", "CONFIG"};
-static const char *kAppTags[APP_COUNT] = {"LOCAL TEXT", "BASIC MATH", "DATA FOLDER",
-                                          "CAIRO TIME", "ABOUT",      "CUSTOMIZE"};
+static const char *kAppNames[APP_COUNT] = {"NOTES",  "CALCULATOR", "FILES",   "CLOCK",
+                                           "SYSTEM", "SETTINGS",   "TERMINAL", "BROWSER",
+                                           "CALENDAR", "TASKS"};
+static const char *kAppShort[APP_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM",
+                                           "CONFIG", "TERM", "WEB", "CAL", "TASKS"};
+static const char *kAppTags[APP_COUNT] = {"TEXT", "MATH", "DATA", "TIME", "ABOUT",
+                                          "SETUP", "UNIX", "LOCAL", "MONTH", "TODO"};
+static const int kPinned[SHORTCUT_COUNT] = {6, 7, 0, 2, 9, 5};
 static const char *kAppHints[APP_COUNT] = {
     "TYPE TO WRITE - ENTER NEW LINE - BACKSPACE DELETE",
     "CLICK THE KEYS OR TYPE NUMBERS AND OPERATORS",
     "CLICK A FOLDER TO OPEN IT, A FILE TO PREVIEW IT",
     "TIME FROM THE PL031 RTC - CAIRO RULES",
     "READ ONLY - SYSTEM FACTS FROM THE BOARD",
-    "CLICK A VALUE TO CHANGE IT - SAVED AT ONCE"
+    "CLICK A VALUE TO CHANGE IT - SAVED AT ONCE",
+    "TYPE HELP - UNIX COMMANDS ON LOCAL FILES",
+    "CYBERMODE:// PAGES - OFFLINE LOCAL VIEWER",
+    "ARROWS OR BUTTONS CHANGE MONTH",
+    "TYPE A TASK - ENTER ADDS - CLICK DONE"
 };
 
 /* settings rows: accent (3 choices), clock format (2), desktop cards (2) */
-#define SETTING_COUNT 7
-#define SETTING_ROW_H 52
+#define SETTING_COUNT 12
+#define SETTING_ROW_H 44
 #define SETTING_BTN_W 118
 #define SETTING_BTN_H 32
 
@@ -1925,7 +2914,7 @@ static struct Rect StartRect(void)
 /* one dock slot per app, always visible, running or not */
 static struct Rect DockRect(int i)
 {
-    struct Rect r = {128 + i * 56, TASKBAR_Y + 5, 50, 38};
+    struct Rect r = {124 + i * 48, TASKBAR_Y + 5, 44, 38};
     return r;
 }
 
@@ -1983,8 +2972,8 @@ static struct Rect MenuRect(void)
 
 static struct Rect MenuItemRect(int i)
 {
-    struct Rect r = {MENU_X + 12 + (i % 3) * (MENU_ITEM_W + 8),
-                     MENU_Y + MENU_HEAD + (i / 3) * (MENU_ITEM_H + 6), MENU_ITEM_W,
+    struct Rect r = {MENU_X + 12 + (i % 5) * (MENU_ITEM_W + 8),
+                     MENU_Y + MENU_HEAD + (i / 5) * (MENU_ITEM_H + 6), MENU_ITEM_W,
                      MENU_ITEM_H};
     return r;
 }
@@ -2047,15 +3036,35 @@ static struct Rect ListButtonRect(void)
     return r;
 }
 
+static struct Rect SettingTabRect(int i)
+{
+    struct Rect r = {CX + i * 190, CY, 180, 30};
+    return r;
+}
 static struct Rect SettingButtonRect(int index)
 {
     struct Rect r;
-    int row = index < 3 ? 0 : (index < 5 ? 1 : 2);
-    int col = index < 3 ? index : (index < 5 ? index - 3 : index - 5);
+    int row;
+    int col;
+    if (index < 7) {
+        row = index < 3 ? 0 : (index < 5 ? 1 : 2);
+        col = index < 3 ? index : (index < 5 ? index - 3 : index - 5);
+    } else if (index < 11) {
+        row = (index - 7) / 2;
+        col = (index - 7) % 2;
+    } else {
+        row = 2;
+        col = 0;
+    }
     r.x = CX + 300 + col * 128;
-    r.y = CY + 8 + row * SETTING_ROW_H;
-    r.w = SETTING_BTN_W;
+    r.y = CY + 44 + row * SETTING_ROW_H;
+    r.w = index == 11 ? 246 : SETTING_BTN_W;
     r.h = SETTING_BTN_H;
+    return r;
+}
+static struct Rect HapInstallRect(void)
+{
+    struct Rect r = {CX + CW - 232, CY + 2, 124, 26};
     return r;
 }
 
@@ -2080,6 +3089,31 @@ static void LogRect(const char *what, int index, struct Rect r)
     }
 }
 
+static struct Rect BrowserNavRect(int i)
+{
+    struct Rect r = {CX + i * 44, CY, 40, 30};
+    return r;
+}
+static struct Rect BrowserAddrRect(void)
+{
+    struct Rect r = {CX + 140, CY, CW - 140, 30};
+    return r;
+}
+static struct Rect BrowserLinkRect(int i)
+{
+    struct Rect r = {CX + 16 + i * 160, CONTENT_BOTTOM - 64, 150, 28};
+    return r;
+}
+static struct Rect CalNavRect(int i)
+{
+    struct Rect r = {CX + CW - 108 + i * 54, CY, 50, 30};
+    return r;
+}
+static struct Rect TaskRowRect(int i)
+{
+    struct Rect r = {CX + 4, CY + 44 + i * 30, CW - 8, 28};
+    return r;
+}
 static void LogUiRects(void)
 {
     int i;
@@ -2109,6 +3143,22 @@ static void LogUiRects(void)
     LogRect("list", -1, ListButtonRect());
     for (i = 0; i < SETTING_COUNT; i++) {
         LogRect("setting", i, SettingButtonRect(i));
+    }
+    for (i = 0; i < 2; i++) {
+        LogRect("tab", i, SettingTabRect(i));
+    }
+    LogRect("hapinstall", -1, HapInstallRect());
+    for (i = 0; i < 3; i++) {
+        LogRect("browsernav", i, BrowserNavRect(i));
+    }
+    for (i = 0; i < PAGE_COUNT; i++) {
+        LogRect("browserlink", i, BrowserLinkRect(i));
+    }
+    for (i = 0; i < 2; i++) {
+        LogRect("calnav", i, CalNavRect(i));
+    }
+    for (i = 0; i < 4; i++) {
+        LogRect("task", i, TaskRowRect(i));
     }
 }
 
@@ -2186,6 +3236,13 @@ static int HitWindow(int app, int x, int y)
                 g_hitKind = HIT_LIST;
                 return 1;
             }
+            if (IsHapName(g_filePreviewName)) {
+                r = HapInstallRect();
+                if (InRect(&r, x, y)) {
+                    g_hitKind = HIT_HAP;
+                    return 1;
+                }
+            }
             g_hitKind = HIT_WINDOW;
             return 1;
         }
@@ -2201,10 +3258,61 @@ static int HitWindow(int app, int x, int y)
             }
         }
     } else if (app == 5) {
+        for (i = 0; i < 2; i++) {
+            r = SettingTabRect(i);
+            if (InRect(&r, x, y)) {
+                g_hitKind = HIT_TAB;
+                g_hitIndex = i;
+                return 1;
+            }
+        }
         for (i = 0; i < SETTING_COUNT; i++) {
+            if (g_settingsTab == 0 && i >= 7) continue;
+            if (g_settingsTab == 1 && i < 7) continue;
             r = SettingButtonRect(i);
             if (InRect(&r, x, y)) {
                 g_hitKind = HIT_SETTING;
+                g_hitIndex = i;
+                return 1;
+            }
+        }
+    } else if (app == 7) {
+        for (i = 0; i < 3; i++) {
+            r = BrowserNavRect(i);
+            if (InRect(&r, x, y)) {
+                g_hitKind = HIT_BROWSER;
+                g_hitIndex = i;
+                return 1;
+            }
+        }
+        r = BrowserAddrRect();
+        if (InRect(&r, x, y)) {
+            g_hitKind = HIT_BROWSER;
+            g_hitIndex = 3;
+            return 1;
+        }
+        for (i = 0; i < PAGE_COUNT; i++) {
+            r = BrowserLinkRect(i);
+            if (InRect(&r, x, y)) {
+                g_hitKind = HIT_BROWSER;
+                g_hitIndex = 10 + i;
+                return 1;
+            }
+        }
+    } else if (app == 8) {
+        for (i = 0; i < 2; i++) {
+            r = CalNavRect(i);
+            if (InRect(&r, x, y)) {
+                g_hitKind = HIT_CAL;
+                g_hitIndex = i;
+                return 1;
+            }
+        }
+    } else if (app == 9) {
+        for (i = 0; i < g_taskCount; i++) {
+            r = TaskRowRect(i);
+            if (InRect(&r, x, y)) {
+                g_hitKind = HIT_TASK;
                 g_hitIndex = i;
                 return 1;
             }
@@ -2276,7 +3384,7 @@ static void HitTest(int x, int y)
     for (i = 0; i < SHORTCUT_COUNT; i++) {
         if (PointInTile(i, x, y)) {
             g_hitKind = HIT_TILE;
-            g_hitIndex = i;
+            g_hitIndex = kPinned[i];
             return;
         }
     }
@@ -2307,8 +3415,8 @@ static void DrawStatusBar(void)
     FillRect(0, STATUS_H - 2, 220, 2, C_ACCENT);
     DrawMark(14, 8, 16, C_ACCENT, C_BG2);
     DrawText("CYBERMODE", 38, 9, 2, 3, C_ACCENT);
-    Panel(156, 5, TextWidth("V13", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
-    DrawText("V13", 165, 9, 2, 3, C_TEXT);
+    Panel(156, 5, TextWidth("V14", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
+    DrawText("V14", 165, 9, 2, 3, C_TEXT);
     FillRect(214, 9, 1, 14, C_EDGE);
     Panel(224, 5, TextWidth(title, 2, 3) + 24, 21, 7, C_PANEL, C_EDGE_HI);
     FillCircle(237, 15, 3, g_focus < 0 ? C_ACCENT : kAppColor[g_focus]);
@@ -2357,7 +3465,7 @@ static void DrawTaskbar(void)
         } else if (dhot) {
             FillRoundRect(d.x, d.y, d.w, d.h, 10, C_PANEL_HI);
         }
-        DrawAppIconTile(i, d.x + 11, d.y + 3 + (dpressed ? 1 : 0), 28, dhot, dpressed);
+        DrawAppIconTile(i, d.x + 8, d.y + 3 + (dpressed ? 1 : 0), 28, dhot, dpressed);
         if (g_running[i] && !g_minimized[i]) {
             FillCircle(d.x + d.w / 2, d.y + d.h - 4, 3, kAppColor[i]);
         } else if (g_minimized[i]) {
@@ -2374,9 +3482,9 @@ static void DrawTaskbar(void)
         }
     }
 
-    snprintf(line, sizeof(line), "%.18s", g_status);
-    DrawText(line, 482, TASKBAR_Y + 17, 2, 2, C_ACCENT_D);
-    DrawTextRight("V13 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
+    snprintf(line, sizeof(line), "%.14s", g_status);
+    DrawText(line, 612, TASKBAR_Y + 17, 2, 2, C_ACCENT_TEXT);
+    DrawTextRight("V14 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
     snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
     DrawTextRight(line, WIDTH - MARGIN, TASKBAR_Y + 26, 2, 3, C_DIM);
 }
@@ -2395,7 +3503,7 @@ static void DrawStartMenu(void)
     FillCircle(m.x + 34, m.y + 34, 20, C_ACCENT_D);
     RingCircle(m.x + 34, m.y + 34, 20, 2, C_ACCENT);
     DrawMark(m.x + 22, m.y + 22, 24, C_TEXT, C_ACCENT_D);
-    DrawText("CYBERMODE V13", m.x + 66, m.y + 16, 3, 3, C_TEXT);
+    DrawText("CYBERMODE V14", m.x + 66, m.y + 16, 3, 3, C_TEXT);
     DrawText("OHOS 5.0.3 LITEOS-A", m.x + 66, m.y + 40, 2, 2, C_MUTED);
     snprintf(head, sizeof(head), "%d APPS", APP_COUNT);
     Panel(m.x + m.w - 132, m.y + 16, 112, 30, 10, C_PANEL_HI, C_EDGE_HI);
@@ -2496,21 +3604,22 @@ static void DrawHome(void)
 
     /* desktop shortcuts for all six apps down the left edge */
     for (i = 0; i < SHORTCUT_COUNT; i++) {
+        int app = kPinned[i];
         struct Rect r = ShortcutRect(i);
-        int hot = (g_hitKind == HIT_TILE && g_hitIndex == i);
+        int hot = (g_hitKind == HIT_TILE && g_hitIndex == app);
         int pressed = hot && g_btnDown;
         int lift = hot ? 2 : 0;
         Shadow(r.x, r.y - lift, r.w, r.h, 12);
         GlassPanel(r.x, r.y - lift, r.w, r.h, 12, hot ? C_GLASS_HI : C_GLASS, 205,
-                   hot ? kAppColor[i] : C_EDGE);
-        FillRect(r.x + 1, r.y - lift + 12, 3, r.h - 24, hot ? kAppColor[i] : kAppColorDark[i]);
-        DrawText(">", r.x + r.w - 18, r.y - lift + 20, 2, 3, hot ? kAppColor[i] : C_DIM);
-        DrawAppIconTile(i, r.x + 10, r.y - lift + 9, 38, hot, pressed);
-        DrawText(kAppShort[i], r.x + 58, r.y - lift + 13 + (pressed ? 1 : 0), 2, 3,
-                 hot ? kAppColor[i] : C_TEXT);
-        DrawText(kAppTags[i], r.x + 58, r.y - lift + 32 + (pressed ? 1 : 0), 2, 2, C_DIM);
-        if (g_running[i]) {
-            FillCircle(r.x + r.w - 14, r.y - lift + 12, 4, kAppColor[i]);
+                   hot ? kAppColor[app] : C_EDGE);
+        FillRect(r.x + 1, r.y - lift + 12, 3, r.h - 24, hot ? kAppColor[app] : kAppColorDark[app]);
+        DrawText(">", r.x + r.w - 18, r.y - lift + 20, 2, 3, hot ? kAppColor[app] : C_DIM);
+        DrawAppIconTile(app, r.x + 10, r.y - lift + 9, 38, hot, pressed);
+        DrawText(kAppShort[app], r.x + 58, r.y - lift + 13 + (pressed ? 1 : 0), 2, 3,
+                 hot ? kAppColor[app] : C_TEXT);
+        DrawText(kAppTags[app], r.x + 58, r.y - lift + 32 + (pressed ? 1 : 0), 2, 2, C_DIM);
+        if (g_running[app]) {
+            FillCircle(r.x + r.w - 14, r.y - lift + 12, 4, kAppColor[app]);
         }
     }
 
@@ -2527,7 +3636,7 @@ static void DrawHome(void)
         DrawText("CYBERMODE", hx + 82, hy + 18, 4, 4, C_TEXT);
         Panel(hx + 82 + TextWidth("CYBERMODE", 4, 4) + 14, hy + 20, 62, 26, 8, C_ACCENT_D,
               C_ACCENT);
-        DrawTextCentered("V13", hx + 82 + TextWidth("CYBERMODE", 4, 4) + 45, hy + 26, 2, 3,
+        DrawTextCentered("V14", hx + 82 + TextWidth("CYBERMODE", 4, 4) + 45, hy + 26, 2, 3,
                          C_TEXT);
         if (now > 1600000000) {
             CairoNow(now, &lt, NULL);
@@ -2535,9 +3644,9 @@ static void DrawHome(void)
                      lt.tm_mday, kMon[lt.tm_mon % 12], lt.tm_year + 1900);
             DrawText(line, hx + 84, hy + 58, 2, 3, C_MUTED);
         }
-        DrawText("MULTITASKING WINDOWS - DOCK", hx + 84, hy + 80, 2, 2,
+        DrawText("MULTITASKING WINDOWS", hx + 84, hy + 80, 2, 2,
                  C_DIM);
-        for (i = 0; i < APP_COUNT; i++) {
+        for (i = 0; i < 6; i++) {
             DrawAppIconTile(i, hx + hw - 236 + i * 38, hy + 58, 30, 0, 0);
         }
     }
@@ -2562,12 +3671,12 @@ static void DrawHome(void)
                 if (g_memOk) {
                     snprintf(line, sizeof(line), "RAM %lu/%lu MB", g_memFreeKb / 1024,
                              g_memTotalKb / 1024);
-                    DrawText(line, cx + 16, cy + 84, 2, 2, C_ACCENT_D);
+                    DrawText(line, cx + 16, cy + 84, 2, 2, C_ACCENT_TEXT);
                 }
             } else if (i == 1) {
                 DrawText("960 X 480 X 32", cx + 16, cy + 40, 2, 2, C_TEXT);
                 DrawText("VIRTIO-GPU FB", cx + 16, cy + 60, 2, 2, C_MUTED);
-                DrawText("OFF-SCREEN FRAME", cx + 16, cy + 84, 2, 2, C_ACCENT_D);
+                DrawText("OFF-SCREEN FRAME", cx + 16, cy + 84, 2, 2, C_ACCENT_TEXT);
             } else {
                 DrawText("TABLET + KEYBOARD", cx + 16, cy + 40, 2, 2, C_TEXT);
                 snprintf(line, sizeof(line), "EVENTS %06d", g_events);
@@ -2601,7 +3710,7 @@ static void DrawHome(void)
         DrawCross(gx + 388, gy + 63, 16, C_TEXT);
         DrawText("EXIT APP", gx + 428, gy + 64, 2, 2, C_TEXT);
     }
-    DrawText("START SEARCH, DOCK OR KEYS 1 TO 6 OPEN APPS - F3 SWITCH", 236, 416, 2, 2, C_DIM);
+    DrawText("START, DOCK OR KEYS 1-0 OPEN APPS - F3 SWITCH", 236, 416, 2, 2, C_DIM);
     {
         struct Rect b = SurpriseBadgeRect();
         int hot = (g_hitKind == HIT_SURPRISE);
@@ -2610,7 +3719,7 @@ static void DrawHome(void)
               hot ? C_ACCENT : C_EDGE_HI);
         DrawMark(b.x + 8, b.y + 7 + (pressed ? 1 : 0), 16, hot ? C_TEXT : C_ACCENT,
                  pressed ? C_ACCENT_D : C_PANEL);
-        DrawText("V13", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
+        DrawText("V14", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
     }
 }
 
@@ -2865,7 +3974,10 @@ static void DrawSmallFileIcon(int x, int y, char kind, uint32_t ink, uint32_t ho
         ThickLine(x + 10, y + 3, x + 16, y + 9, 3, ink);
         return;
     }
-    if (kind == 'D') {
+    if (kind == 'H') {
+        FillRoundRect(x + 2, y + 1, 15, 18, 3, ink);
+        DrawText("H", x + 5, y + 3, 2, 2, hole);
+    } else if (kind == 'D') {
         FillRoundRect(x, y + 5, 20, 13, 3, ink);
         FillRoundRect(x, y + 1, 9, 6, 2, ink);
         FillRect(x + 4, y + 9, 12, 2, hole);
@@ -2914,6 +4026,13 @@ static void DrawFilesScreen(void)
         DrawText(g_filePreviewName, CX, CY + 2, 2, 2, C_ACCENT);
         Panel(b.x, b.y, b.w, b.h, 8, hot ? C_TILE_HI : C_PANEL_HI, hot ? C_ACCENT : C_EDGE);
         DrawTextCentered("LIST", b.x + b.w / 2, b.y + 7, 2, 3, hot ? C_ACCENT : C_TEXT);
+        if (IsHapName(g_filePreviewName)) {
+            struct Rect hb = HapInstallRect();
+            int hhot = (g_hitApp == g_drawApp && g_hitKind == HIT_HAP);
+            Panel(hb.x, hb.y, hb.w, hb.h, 8, hhot ? C_ACCENT_D : C_TILE,
+                  hhot ? C_ACCENT : C_WARN);
+            DrawTextInRect("INSTALL", hb, 0, 2, hhot ? C_TEXT : C_WARN);
+        }
         FillRect(CX, CY + 28, CW, 1, C_EDGE);
         {
             size_t i = 0;
@@ -3006,6 +4125,9 @@ static void DrawFilesScreen(void)
         DrawText(line, r.x + 42, r.y + 7, 2, 2, hot ? C_ACCENT : C_TEXT);
         if (g_fileTypes[idx] == 'D') {
             DrawTextRight("DIR", r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
+        } else if (g_fileTypes[idx] == 'H') {
+            snprintf(line, sizeof(line), "HAP %u B", g_fileSizes[idx]);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_WARN);
         } else if (g_fileTypes[idx] == 'F') {
             snprintf(line, sizeof(line), "%u B", g_fileSizes[idx]);
             DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
@@ -3023,7 +4145,7 @@ static void DrawFilesScreen(void)
     }
     FillRect(CX, CONTENT_BOTTOM - 22, CW, 1, C_EDGE);
     DrawText("TEXT PREVIEW UP TO 2KB", CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
-    DrawTextRight("STORAGE READY", CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_ACCENT_D);
+    DrawTextRight("STORAGE READY", CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_ACCENT_TEXT);
 }
 
 static void DrawClockScreen(void)
@@ -3168,8 +4290,8 @@ static void DrawSystemScreen(void)
     }
     FillRect(split, CY + 12, 1, CH - 24, C_EDGE);
     DrawAppIcon(4, split + 56, CY + 18, 64, C_ACCENT_D, C_PANEL_HI);
-    DrawTextCentered("CYBERMODE V13", split + 96, CY + 92, 2, 3, C_TEXT);
-    snprintf(up, sizeof(up), "%d APPS INSTALLED", APP_COUNT);
+    DrawTextCentered("CYBERMODE V14", split + 96, CY + 92, 2, 3, C_TEXT);
+    snprintf(up, sizeof(up), "%d BUILT-IN APPS", APP_COUNT);
     DrawTextCentered(up, split + 96, CY + 114, 2, 2, C_MUTED);
     DrawTextCentered("GITHUB ACTIONS BUILD", split + 96, CY + 134, 2, 2, C_DIM);
     DrawTextCentered("QEMU VERIFIED BUILD", split + 96, CY + 154, 2, 2, C_DIM);
@@ -3181,7 +4303,7 @@ static void DrawSystemScreen(void)
 static void DrawSettingRow(int row, const char *label, const char *hint, const char *const *opts,
                            int first, int count, int chosen, int enabled)
 {
-    int y = CY + 8 + row * SETTING_ROW_H;
+    int y = CY + 44 + row * SETTING_ROW_H;
     int i;
     DrawText(label, CX + 16, y + 4, 2, 3, C_TEXT);
     if (hint != NULL) {
@@ -3204,31 +4326,250 @@ static void DrawSettingRow(int row, const char *label, const char *hint, const c
 
 static void DrawSettingsScreen(void)
 {
-    static const char *accentOpts[3] = {"CYAN", "AMBER", "GREEN"};
+    static const char *accentOpts[3] = {"BLUE", "AMBER", "GREEN"};
     static const char *clockOpts[2] = {"24 HOUR", "12 HOUR"};
     static const char *cardOpts[2] = {"SHOW", "HIDE"};
-    char line[64];
-    int y = CY + 8 + 3 * SETTING_ROW_H;
+    static const char *onOff[2] = {"OFF", "ON"};
+    static const char *tabs[2] = {"GENERAL", "CONNECTIVITY"};
+    char line[96];
+    int i;
+    int y = CY + 44 + 3 * SETTING_ROW_H;
 
-    DrawSettingRow(0, "ACCENT COLOUR", "USED EVERYWHERE", accentOpts, 0, 3, g_accentSel, 1);
-    DrawSettingRow(1, "CLOCK FORMAT", "HEADER AND CLOCK APP", clockOpts, 3, 2,
-                   g_clock24 ? 0 : 1, 1);
-    DrawSettingRow(2, "DESKTOP CARDS", "QUICK FACTS ON DESKTOP", cardOpts, 5, 2,
-                   g_showCards ? 0 : 1, 1);
+    for (i = 0; i < 2; i++) {
+        struct Rect r = SettingTabRect(i);
+        int on = (g_settingsTab == i);
+        int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_TAB && g_hitIndex == i);
+        Panel(r.x, r.y, r.w, r.h, 8, on ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE),
+              on ? C_ACCENT : C_EDGE);
+        DrawTextInRect(tabs[i], r, 0, 2, on ? C_TEXT : C_MUTED);
+    }
 
-    FillRect(CX + 16, y + 4, CW - 32, 1, C_EDGE);
-    DrawText("SAVED TO /STORAGE/DATA/SETTINGS.TXT", CX + 16, y + 14, 2, 2, C_MUTED);
-    snprintf(line, sizeof(line), "ACCENT %s - CLOCK %s - CARDS %s",
-             accentOpts[g_accentSel], g_clock24 ? "24H" : "12H", g_showCards ? "SHOWN" : "HIDDEN");
-    DrawText(line, CX + 16, y + 34, 2, 2, C_ACCENT_D);
-    /* a live swatch of the chosen accent */
-    FillRoundRect(CX + CW - 132, y + 10, 116, 34, 8, C_ACCENT);
-    DrawTextCentered(accentOpts[g_accentSel], CX + CW - 74, y + 20, 2, 3, C_BG);
+    if (g_settingsTab == 0) {
+        DrawSettingRow(0, "ACCENT COLOUR", "USED EVERYWHERE", accentOpts, 0, 3, g_accentSel, 1);
+        DrawSettingRow(1, "CLOCK FORMAT", "HEADER AND CLOCK APP", clockOpts, 3, 2,
+                       g_clock24 ? 0 : 1, 1);
+        DrawSettingRow(2, "DESKTOP CARDS", "QUICK FACTS ON DESKTOP", cardOpts, 5, 2,
+                       g_showCards ? 0 : 1, 1);
+        FillRect(CX + 16, y + 2, CW - 32, 1, C_EDGE);
+        DrawText("SAVED TO /STORAGE/DATA/SETTINGS.TXT", CX + 16, y + 12, 2, 2, C_MUTED);
+        snprintf(line, sizeof(line), "ACCENT %s - CLOCK %s - CARDS %s",
+                 accentOpts[g_accentSel], g_clock24 ? "24H" : "12H",
+                 g_showCards ? "SHOWN" : "HIDDEN");
+        DrawText(line, CX + 16, y + 32, 2, 2, C_ACCENT_TEXT);
+        FillRoundRect(CX + CW - 132, y + 8, 116, 34, 8, C_ACCENT);
+        DrawTextCentered(accentOpts[g_accentSel], CX + CW - 74, y + 17, 2, 3, C_BG);
+    } else {
+        DrawSettingRow(0, "WI-FI PREFERENCE",
+                       g_wifiHw ? "RADIO DETECTED" : "NO RADIO - SAVED ONLY",
+                       onOff, 7, 2, g_wifiPref ? 1 : 0, 1);
+        DrawSettingRow(1, "BLUETOOTH PREFERENCE",
+                       g_btHw ? "CONTROLLER DETECTED" : "NO CONTROLLER FOUND",
+                       onOff, 9, 2, g_btPref ? 1 : 0, 1);
+        {
+            struct Rect r = SettingButtonRect(11);
+            int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_SETTING && g_hitIndex == 11);
+            DrawText("HARDWARE PROBE", CX + 16, CY + 44 + 2 * SETTING_ROW_H + 4, 2, 3, C_TEXT);
+            snprintf(line, sizeof(line), "NETWORK INTERFACES: %d", g_netIfaces < 0 ? 0 : g_netIfaces);
+            DrawText(line, CX + 16, CY + 44 + 2 * SETTING_ROW_H + 22, 2, 2, C_DIM);
+            Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
+            DrawTextInRect("RESCAN HARDWARE", r, 0, 2, C_TEXT);
+        }
+        FillRect(CX + 16, y + 2, CW - 32, 1, C_EDGE);
+        DrawText("THIS IMAGE ATTACHES NO NIC OR RADIO IN QEMU.", CX + 16, y + 12, 2, 2, C_WARN);
+        DrawText("PREFERENCES ARE SAVED; NOTHING CONNECTS YET.", CX + 16, y + 32, 2, 2, C_MUTED);
+    }
+    (void)line;
+}
 
-    /* what this build is, so the page is not just switches */
-    snprintf(line, sizeof(line), "BUILD V13 - %d APPS - MULTI WINDOW - INPUT %.14s", APP_COUNT,
-             g_inputFd >= 0 ? g_inputName : "NONE");
-    DrawText(line, CX + 16, y + 54, 2, 2, C_DIM);
+
+/* ---- V14 app screens ---- */
+static void DrawTerminalScreen(void)
+{
+    int fit = (CH - 34) / 18;
+    int start;
+    int i;
+    char prompt[128];
+    const char *shown = g_termCwd;
+    Panel(CX, CY, CW, CH, 10, 0x00121418u, C_EDGE);
+    if (fit < 4) fit = 4;
+    start = g_termCount - fit - g_termScroll;
+    if (start < 0) start = 0;
+    for (i = 0; i < fit && start + i < g_termCount; i++) {
+        DrawText(g_term[start + i], CX + 14, CY + 10 + i * 18, 2, 2, 0x00D6DEE8u);
+    }
+    if (strncmp(shown, STORAGE_DIR, strlen(STORAGE_DIR)) == 0) {
+        shown += strlen(STORAGE_DIR);
+        if (shown[0] == '\0') shown = "~";
+    }
+    snprintf(prompt, sizeof(prompt), "%s@cybermode:%s%s %s_",
+             g_termRoot ? "root" : "user", shown, g_termRoot ? "#" : "$", g_termInput);
+    FillRect(CX + 10, CONTENT_BOTTOM - 30, CW - 20, 1, C_EDGE);
+    DrawText(prompt, CX + 14, CONTENT_BOTTOM - 24, 2, 2,
+             g_termRoot ? C_WARN : kAppColor[6]);
+}
+static void DrawBrowserScreen(void)
+{
+    static const char *nav[3] = {"<", ">", "H"};
+    const struct Page *page = BrowseFind(g_browseUrl);
+    int i;
+    for (i = 0; i < 3; i++) {
+        struct Rect r = BrowserNavRect(i);
+        int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_BROWSER && g_hitIndex == i);
+        Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
+        DrawTextInRect(nav[i], r, 0, 2, C_TEXT);
+    }
+    {
+        struct Rect a = BrowserAddrRect();
+        Panel(a.x, a.y, a.w, a.h, 8, 0x00121418u, g_browseEditing ? C_ACCENT : C_EDGE);
+        DrawText(g_browseAddr, a.x + 12, a.y + 7, 2, 2, C_TEXT);
+        if (g_browseEditing) {
+            FillRect(a.x + 12 + TextWidth(g_browseAddr, 2, 2) + 2, a.y + 6, 8, 16, C_ACCENT);
+        }
+    }
+    Panel(CX, CY + 40, CW, CH - 40, 10, C_PANEL_HI, C_EDGE);
+    if (page != NULL) {
+        DrawText(page->title, CX + 20, CY + 58, 3, 3, C_TEXT);
+        FillRect(CX + 20, CY + 86, 180, 2, C_ACCENT);
+        for (i = 0; i < 10; i++) {
+            if (page->body[i][0] == '\0') continue;
+            DrawText(page->body[i], CX + 20, CY + 100 + i * 20 - g_browseScroll * 20, 2, 2,
+                     C_MUTED);
+        }
+    } else if (strncmp(g_browseUrl, "cybermode://", 12) == 0) {
+        DrawText("Page not found", CX + 20, CY + 58, 3, 3, C_WARN);
+        DrawText("This local page does not exist.", CX + 20, CY + 100, 2, 2, C_MUTED);
+        DrawText("Try cybermode://home", CX + 20, CY + 122, 2, 2, C_ACCENT_TEXT);
+    } else {
+        DrawText("You are offline", CX + 20, CY + 58, 3, 3, C_WARN);
+        DrawText("This image has no network interface,", CX + 20, CY + 100, 2, 2, C_MUTED);
+        DrawText("so web addresses cannot be loaded.", CX + 20, CY + 122, 2, 2, C_MUTED);
+        DrawText("Local pages: cybermode://home", CX + 20, CY + 152, 2, 2, C_ACCENT_TEXT);
+    }
+    for (i = 0; i < PAGE_COUNT; i++) {
+        struct Rect r = BrowserLinkRect(i);
+        int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_BROWSER && g_hitIndex == 10 + i);
+        if (r.x + r.w > CX + CW - 8) break;
+        Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
+        DrawTextInRect(kPages[i].url + 12, r, 0, 2, hot ? C_ACCENT_TEXT : C_MUTED);
+    }
+    DrawText("OFFLINE LOCAL PAGE VIEWER - NO INTERNET, DNS OR JAVASCRIPT",
+             CX + 16, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
+}
+static void DrawCalendarScreen(void)
+{
+    time_t now = RtcNow();
+    struct tm lt;
+    int year, month, firstDow, days, d;
+    char title[64];
+    static const int mdays[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    static const char *mnames[12] = {"JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE",
+                                     "JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER"};
+    if (now == 0) now = time(NULL);
+    CairoNow(now, &lt, NULL);
+    year = lt.tm_year + 1900;
+    month = lt.tm_mon + g_calOffset;
+    while (month < 0) { month += 12; year--; }
+    while (month > 11) { month -= 12; year++; }
+    days = mdays[month];
+    if (month == 1 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) days = 29;
+    /* day of week of the 1st via days-from-civil (Howard Hinnant algorithm) */
+    {
+        int y = month <= 1 ? year - 1 : year;
+        int era = (y >= 0 ? y : y - 399) / 400;
+        int yoe = y - era * 400;
+        int mp = (month + 10) % 12;
+        int doy = (153 * mp + 2) / 5;
+        int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        long z = (long)era * 146097 + doe - 719468;
+        firstDow = (int)((z + 4) % 7);
+        if (firstDow < 0) firstDow += 7;
+    }
+    snprintf(title, sizeof(title), "%s %d", mnames[month], year);
+    DrawText(title, CX + 4, CY + 4, 3, 3, C_TEXT);
+    {
+        static const char *nav[2] = {"<", ">"};
+        int i;
+        for (i = 0; i < 2; i++) {
+            struct Rect r = CalNavRect(i);
+            int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_CAL && g_hitIndex == i);
+            Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
+            DrawTextInRect(nav[i], r, 0, 2, C_TEXT);
+        }
+    }
+    {
+        static const char *dow[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+        int cellW = (CW - 8) / 7;
+        int cellH = (CH - 84) / 6;
+        int i;
+        if (cellH > 34) cellH = 34;
+        for (i = 0; i < 7; i++) {
+            DrawTextCentered(dow[i], CX + 4 + i * cellW + cellW / 2, CY + 42, 2, 2, C_DIM);
+        }
+        for (d = 1; d <= days; d++) {
+            int idx = firstDow + d - 1;
+            int cx = CX + 4 + (idx % 7) * cellW;
+            int cy = CY + 64 + (idx / 7) * cellH;
+            int today = (g_calOffset == 0 && d == lt.tm_mday);
+            char num[8];
+            if (today) {
+                FillRoundRect(cx + 4, cy, cellW - 8, cellH - 4, 8, C_ACCENT);
+            }
+            snprintf(num, sizeof(num), "%d", d);
+            DrawTextCentered(num, cx + cellW / 2, cy + (cellH - 20) / 2, 2, 2,
+                             today ? C_BG : C_TEXT);
+        }
+    }
+    DrawText("ARROWS CHANGE MONTH - CAIRO TIME", CX + 4, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
+}
+static void DrawTasksScreen(void)
+{
+    int i;
+    int fit = (CH - 96) / 30;
+    char line[96];
+    Panel(CX, CY, CW, 34, 8, 0x00121418u, C_EDGE);
+    snprintf(line, sizeof(line), "> %s_", g_taskInput);
+    DrawText(g_taskInputLen ? line : "> type a task and press Enter",
+             CX + 14, CY + 9, 2, 2, g_taskInputLen ? C_TEXT : C_DIM);
+    if (fit < 1) fit = 1;
+    for (i = 0; i < g_taskCount && i < fit; i++) {
+        struct Rect r = TaskRowRect(i);
+        int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_TASK && g_hitIndex == i);
+        if (hot) FillRoundRect(r.x, r.y, r.w, r.h, 6, C_TILE_HI);
+        RingCircle(r.x + 18, r.y + 14, 8, 2, g_taskDone[i] ? kAppColor[9] : C_DIM);
+        if (g_taskDone[i]) {
+            ThickLine(r.x + 13, r.y + 14, r.x + 17, r.y + 18, 3, kAppColor[9]);
+            ThickLine(r.x + 17, r.y + 18, r.x + 24, r.y + 9, 3, kAppColor[9]);
+        }
+        DrawText(g_tasks[i], r.x + 40, r.y + 7, 2, 2, g_taskDone[i] ? C_DIM : C_TEXT);
+        if (g_taskDone[i]) {
+            FillRect(r.x + 40, r.y + 14, TextWidth(g_tasks[i], 2, 2), 2, C_DIM);
+        }
+    }
+    if (g_taskCount == 0) {
+        DrawText("No tasks yet. Add your first one above.", CX + 14, CY + 60, 2, 2, C_MUTED);
+    }
+    snprintf(line, sizeof(line), "%d TASKS - SAVED TO TASKS.TXT - DELETE REMOVES LAST",
+             g_taskCount);
+    DrawText(line, CX + 4, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
+}
+
+/* Boot splash: logo, name, staged progress. Drawn before the main loop and
+ * published as one finished rectangle, like every other frame. */
+static void DrawBootSplash(int pct, const char *stage)
+{
+    int bx = WIDTH / 2 - 170;
+    int by = 330;
+    GradientV(0, 0, WIDTH, HEIGHT, C_BG2, C_BG);
+    RingCircle(WIDTH / 2, 168, 92, 1, C_EDGE);
+    RingCircle(WIDTH / 2, 168, 68, 1, C_GLOW);
+    DrawMark(WIDTH / 2 - 36, 132, 72, C_ACCENT, C_BG2);
+    DrawTextCentered("CYBERMODE", WIDTH / 2, 238, 5, 5, C_TEXT);
+    DrawTextCentered("OPENHARMONY SMALL - LITEOS-A", WIDTH / 2, 288, 2, 2, C_MUTED);
+    FillRoundRect(bx, by, 340, 8, 4, C_TILE);
+    if (pct > 0) {
+        FillRoundRect(bx, by, 340 * pct / 100, 8, 4, C_ACCENT);
+    }
+    DrawTextCentered(stage, WIDTH / 2, by + 22, 2, 2, C_DIM);
 }
 
 /* Hidden behind the V12 badge: a static celebration card. It is drawn from
@@ -3253,10 +4594,10 @@ static void DrawSurprise(void)
     RingCircle(x + w / 2, y + 74, 25, 1, C_ACCENT_D);
     DrawMark(x + w / 2 - 16, y + 58, 32, C_ACCENT, C_PANEL);
     DrawTextCentered("SURPRISE!", x + w / 2, y + 118, 4, 4, C_TEXT);
-    DrawTextCentered("CYBERMODE V13 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
+    DrawTextCentered("CYBERMODE V14 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
     DrawTextCentered("BUILT WHILE YOU WERE AWAY", x + w / 2, y + 172, 2, 2, C_MUTED);
     for (i = 0; i < APP_COUNT; i++) {
-        DrawAppIconTile(i, x + 104 + i * 34, y + 194, 26, 0, 0);
+        DrawAppIconTile(i, x + 55 + i * 30, y + 194, 26, 0, 0);
     }
     DrawTextCentered("CLICK ANYWHERE TO CLOSE", x + w / 2, y + h - 22, 2, 2, C_DIM);
 }
@@ -3286,9 +4627,14 @@ static void DrawToast(void)
 
 /* task switcher: every visible window as a card, F3/Ctrl+Tab cycles,
  * Enter or a click focuses, Esc cancels */
+static int SwitcherCardW(void)
+{
+    int w = g_zCount > 0 ? (900 / g_zCount) - 16 : 112;
+    return w > 112 ? 112 : (w < 64 ? 64 : w);
+}
 static struct Rect SwitcherRect(void)
 {
-    int w = g_zCount * 128 + 24;
+    int w = g_zCount * (SwitcherCardW() + 16) + 16;
     struct Rect r = {(WIDTH - w) / 2, 168, w, 128};
     return r;
 }
@@ -3307,12 +4653,13 @@ static void DrawSwitcher(void)
                      C_MUTED);
     for (i = 0; i < g_zCount; i++) {
         int app = g_z[i];
-        int x = m.x + 16 + i * 128;
+        int cw = SwitcherCardW();
+        int x = m.x + 16 + i * (cw + 16);
         int sel = (i == g_switchSel);
-        Panel(x, m.y + 34, 112, 78, 12, sel ? C_PANEL_HI : C_PANEL,
+        Panel(x, m.y + 34, cw, 78, 12, sel ? C_PANEL_HI : C_PANEL,
               sel ? kAppColor[app] : C_EDGE);
-        DrawAppIconTile(app, x + 34, m.y + 42, 44, sel, 0);
-        DrawTextCentered(kAppShort[app], x + 56, m.y + 92, 2, 2,
+        DrawAppIconTile(app, x + cw / 2 - 22, m.y + 42, 44, sel, 0);
+        DrawTextCentered(kAppShort[app], x + cw / 2, m.y + 92, 2, 2,
                          sel ? C_TEXT : C_MUTED);
     }
 }
@@ -3351,6 +4698,10 @@ static void DrawScene(void)
             case 3: DrawClockScreen(); break;
             case 4: DrawSystemScreen(); break;
             case 5: DrawSettingsScreen(); break;
+            case 6: DrawTerminalScreen(); break;
+            case 7: DrawBrowserScreen(); break;
+            case 8: DrawCalendarScreen(); break;
+            case 9: DrawTasksScreen(); break;
             default: break;
         }
         ClipRestore(ox, oy, ow, oh);
@@ -3599,9 +4950,13 @@ static struct Rect HitRect(int kind, int index)
 {
     struct Rect r = {0, 0, 0, 0};
     switch (kind) {
-        case HIT_TILE:
-            if (index >= 0 && index < SHORTCUT_COUNT) r = ShortcutRect(index);
+        case HIT_TILE: {
+            int i;
+            for (i = 0; i < SHORTCUT_COUNT; i++) {
+                if (kPinned[i] == index) r = ShortcutRect(i);
+            }
             break;
+        }
         case HIT_MENU_ITEM:
             if (index >= 0 && index < APP_COUNT) r = MenuItemRect(index);
             break;
@@ -3635,6 +4990,20 @@ static struct Rect HitRect(int kind, int index)
             break;
         case HIT_TITLE: r = TitleRect(); break;
         case HIT_LIST: r = ListButtonRect(); break;
+        case HIT_HAP: r = HapInstallRect(); break;
+        case HIT_TAB:
+            if (index >= 0 && index < 2) r = SettingTabRect(index);
+            break;
+        case HIT_BROWSER:
+            if (index >= 0 && index < 3) r = BrowserNavRect(index);
+            else if (index >= 10 && index < 10 + PAGE_COUNT) r = BrowserLinkRect(index - 10);
+            break;
+        case HIT_CAL:
+            if (index >= 0 && index < 2) r = CalNavRect(index);
+            break;
+        case HIT_TASK:
+            if (index >= 0 && index < TASK_MAX) r = TaskRowRect(index);
+            break;
         case HIT_SURPRISE: r = SurpriseBadgeRect(); break;
         default: break;
     }
@@ -3784,8 +5153,17 @@ static void OpenApp(int app)
             SysInfoRefresh();
         } else if (app == 0) {
             LoadNotes();
+        } else if (app == 6) {
+            TermWelcome();
+        } else if (app == 7) {
+            if (g_browseHistCount == 0) BrowseGo("cybermode://home", 1);
+        } else if (app == 9) {
+            TasksLoad();
+        } else if (app == 5) {
+            ProbeConnectivity();
         } else if (app == 2) {
             LoadNotes();
+            EnsureDemoHap();
             LoadFiles();
             printf("cybermode: files notes bytes %lu\n", (unsigned long)g_notesLen);
         }
@@ -4099,7 +5477,7 @@ static void HandleClick(int x, int y)
         struct Rect m = SwitcherRect();
         int i;
         for (i = 0; i < g_zCount; i++) {
-            struct Rect card = {m.x + 16 + i * 128, m.y + 34, 112, 78};
+            struct Rect card = {m.x + 16 + i * (SwitcherCardW() + 16), m.y + 34, SwitcherCardW(), 78};
             if (InRect(&card, x, y)) {
                 g_switchSel = i;
                 SwitcherCommit();
@@ -4192,13 +5570,60 @@ static void HandleClick(int x, int y)
         case HIT_FILE:
             FocusApp(app);
             if (index >= 0 && index < g_fileCount) {
-                if (g_fileTypes[index] == 'F') {
+                if (g_fileTypes[index] == 'F' || g_fileTypes[index] == 'H') {
                     OpenFilePreview(index);
                     g_fullDirty = 1;
                 } else {
                     EnterDir(index);
                 }
             }
+            break;
+        case HIT_TAB:
+            FocusApp(app);
+            g_settingsTab = index;
+            if (index == 1) ProbeConnectivity();
+            printf("cybermode: settings tab %d\n", index);
+            LogUiRects();
+            g_fullDirty = 1;
+            break;
+        case HIT_HAP:
+            FocusApp(app);
+            HapInstall();
+            g_fullDirty = 1;
+            break;
+        case HIT_BROWSER:
+            FocusApp(app);
+            if (index == 0) {
+                if (g_browseHistPos > 0) {
+                    g_browseHistPos--;
+                    BrowseGo(g_browseHist[g_browseHistPos], 0);
+                }
+            } else if (index == 1) {
+                if (g_browseHistPos < g_browseHistCount - 1) {
+                    g_browseHistPos++;
+                    BrowseGo(g_browseHist[g_browseHistPos], 0);
+                }
+            } else if (index == 2) {
+                BrowseGo("cybermode://home", 1);
+            } else if (index == 3) {
+                g_browseEditing = 1;
+            } else if (index >= 10 && index < 10 + PAGE_COUNT) {
+                BrowseGo(kPages[index - 10].url, 1);
+            }
+            g_fullDirty = 1;
+            break;
+        case HIT_CAL:
+            FocusApp(app);
+            g_calOffset += index == 0 ? -1 : 1;
+            g_fullDirty = 1;
+            break;
+        case HIT_TASK:
+            FocusApp(app);
+            if (index >= 0 && index < g_taskCount) {
+                g_taskDone[index] = !g_taskDone[index];
+                TasksSave();
+            }
+            g_fullDirty = 1;
             break;
         case HIT_LIST:
             FocusApp(app);
@@ -4273,7 +5698,12 @@ static void HandleKey(int code)
         return;
     }
     if (code == 1 || code == 158) {
-        if (g_surpriseOpen) {
+        if (g_focus == 7 && g_browseEditing) {
+            g_browseEditing = 0;
+            snprintf(g_browseAddr, sizeof(g_browseAddr), "%s", g_browseUrl);
+            g_browseAddrLen = (int)strlen(g_browseAddr);
+            g_fullDirty = 1;
+        } else if (g_surpriseOpen) {
             g_surpriseOpen = 0;
             g_fullDirty = 1;
             printf("cybermode: surprise closed\n");
@@ -4491,17 +5921,37 @@ int main(void)
     g_fb = (uint32_t *)map;
     printf("cybermode: /dev/fb0 mapped at %p, %dx%d\n", map, WIDTH, HEIGHT);
 
+    ClipAll();
+    DrawBootSplash(12, "STARTING CYBERMODE");
+    FlushRect(0, 0, WIDTH, HEIGHT);
+    usleep(200 * 1000);
     RtcOpen();
+    DrawBootSplash(38, "CLOCK AND STORAGE");
+    FlushRect(0, 0, WIDTH, HEIGHT);
+    usleep(200 * 1000);
     LoadNotes();
+    TasksLoad();
+    DrawBootSplash(62, "SETTINGS AND APPS");
+    FlushRect(0, 0, WIDTH, HEIGHT);
+    usleep(200 * 1000);
     LoadSettings();
+    ProbeConnectivity();
+    EnsureDemoHap();
+    DrawBootSplash(86, "CONNECTIVITY PROBE");
+    FlushRect(0, 0, WIDTH, HEIGHT);
+    usleep(200 * 1000);
     SysInfoRefresh();
-    LogUiRects();
     pthread_create(&th, NULL, InputThread, NULL);
+    DrawBootSplash(100, "READY");
+    FlushRect(0, 0, WIDTH, HEIGHT);
+    usleep(250 * 1000);
+    printf("cybermode: boot splash done\n");
 
     prevPtrX = g_ptrX;
     prevPtrY = g_ptrY;
     g_fullDirty = 1;
     RenderFrame();
+    LogUiRects();
     printf("cybermode: frame 1 ptr %d,%d ev %d clicks %d keys %d screen %d\n", g_ptrX, g_ptrY,
            g_events, g_clicks, g_keys, g_screen);
 
@@ -4536,7 +5986,16 @@ int main(void)
         if (g_wheel != 0) {
             int wheel = g_wheel;
             g_wheel = 0;
-            if (g_focus == 2) {
+            if (g_focus == 6) {
+                g_termScroll += wheel > 0 ? 3 : -3;
+                if (g_termScroll < 0) g_termScroll = 0;
+                if (g_termScroll > g_termCount) g_termScroll = g_termCount;
+                g_fullDirty = 1;
+            } else if (g_focus == 7) {
+                g_browseScroll += wheel > 0 ? -1 : 1;
+                if (g_browseScroll < 0) g_browseScroll = 0;
+                g_fullDirty = 1;
+            } else if (g_focus == 2) {
                 if (g_filePreviewOpen) {
                     g_previewScroll -= wheel * 3;
                     if (g_previewScroll < 0) {

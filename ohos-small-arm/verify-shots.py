@@ -33,6 +33,12 @@ EXPECTED = (
     "26-start-search.png",
     "27-search-clock.png",
     "28-desktop-clean.png",
+    "29-terminal.png",
+    "30-browser.png",
+    "31-calendar.png",
+    "32-tasks.png",
+    "33-connectivity.png",
+    "34-hap-info.png",
 )
 
 # Frames that legitimately look like the desktop: they are the proof that a window

@@ -397,8 +397,76 @@ sleep 1
 grep -Fq 'cybermode: close NOTES' <(serial) || { echo "EXIT APP did not close NOTES after multitasking"; tail -40 "$LOG"; exit 1; }
 shot 28-desktop-clean.png
 
+# V14 terminal: Unix commands, su prompt, cypkg local packages.
+openapp 6 TERMINAL
+act type help; act key ret; sleep 1
+act type "echo cybermode-v14"; act key ret; sleep 1
+act type ls; act key ret; sleep 1
+grep -Fq 'cybermode: terminal echo cybermode-v14' <(serial) || { echo "terminal echo failed"; tail -40 "$LOG"; exit 1; }
+act type su; act key ret; sleep 1
+grep -Fq 'cybermode: terminal su result=simulated' <(serial) || { echo "terminal su failed"; tail -40 "$LOG"; exit 1; }
+act type "cypkg install hello-notes"; act key ret; sleep 1
+grep -Fq 'cybermode: cypkg install hello-notes result=local-only' <(serial) || { echo "cypkg install failed"; tail -40 "$LOG"; exit 1; }
+shot 29-terminal.png
+act type exit; act key ret; sleep 1
+closeapp TERMINAL
+
+# V14 browser: local pages by link, offline boundary in the log.
+openapp 7 BROWSER
+shot 30-browser.png
+tapui browserlink 1
+sleep 1
+grep -Fq 'cybermode: browser open local=cybermode://about result=ok' <(serial) || { echo "browser link failed"; tail -40 "$LOG"; exit 1; }
+closeapp BROWSER
+
+openapp 8 CALENDAR
+sleep 1
+shot 31-calendar.png
+closeapp CALENDAR
+
+openapp 9 TASKS
+act type "ship v14"; act key ret; sleep 1
+grep -Fq 'cybermode: tasks saved' <(serial) || { echo "task save failed"; tail -40 "$LOG"; exit 1; }
+tapui task 0
+sleep 1
+shot 32-tasks.png
+closeapp TASKS
+
+# V14 connectivity: preferences saved, hardware honestly not detected.
+openapp 5 SETTINGS
+tapui tab 1
+sleep 1
+grep -Fq 'cybermode: probe wifi=' <(serial) || { echo "connectivity probe missing"; tail -40 "$LOG"; exit 1; }
+tapui setting 8
+sleep 1
+tapui setting 10
+sleep 1
+grep -Fq 'cybermode: setting wifi-pref on' <(serial) || { echo "wifi pref failed"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: setting bluetooth-pref on' <(serial) || { echo "bluetooth pref failed"; tail -40 "$LOG"; exit 1; }
+shot 33-connectivity.png
+closeapp SETTINGS
+
+# V14 HAP: recognised in Files, inspected, registered by the installer.
+openapp 2 FILES
+HAPROW=$(serial | awk '/cybermode: files row/ && $5 == "hap" {print $4}' | tail -1)
+if [[ -z "$HAPROW" ]]; then
+  echo "demo.hap is not recognised in the Files list"
+  serial | grep 'cybermode: files row' || true
+  exit 1
+fi
+tapui row "$HAPROW"
+sleep 1
+grep -Fq 'cybermode: hap info demo.hap' <(serial) || { echo "hap info failed"; tail -40 "$LOG"; exit 1; }
+shot 34-hap-info.png
+tapui hapinstall
+sleep 1
+grep -Fq 'cybermode: hap install demo.hap result=registered' <(serial) || { echo "hap install failed"; tail -40 "$LOG"; exit 1; }
+tapui list
+sleep 1
+closeapp FILES
+
 readback=$(serial | grep 'settings readback' | tail -1)
-if [[ "$readback" != *"accent=amber clock24=0 cards=0"* ]]; then
+if [[ "$readback" != *"accent=amber clock24=0 cards=0 wifi=1 bluetooth=1"* ]]; then
   echo "the settings file does not hold the three toggles: $readback"
   serial | grep 'settings' | tail -10 || true
   exit 1
@@ -437,7 +505,7 @@ if (( boots_after < 2 )); then
   exit 1
 fi
 after_boot=$(serial | grep 'settings loaded' | tail -1)
-if [[ "$after_boot" != *"accent=amber clock24=0 cards=0"* ]]; then
+if [[ "$after_boot" != *"accent=amber clock24=0 cards=0 wifi=1 bluetooth=1"* ]]; then
   echo "the settings did not survive the reboot: $after_boot"
   serial | grep 'settings loaded' || true
   exit 1
@@ -477,6 +545,21 @@ for marker in \
   'cybermode: unmaximize NOTES' \
   'cybermode: focus NOTES' \
   'cybermode: start search clo' \
+  'cybermode: boot splash done' \
+  'cybermode: probe wifi=' \
+  'cybermode: open TERMINAL' \
+  'cybermode: terminal echo cybermode-v14' \
+  'cybermode: terminal su result=simulated' \
+  'cybermode: cypkg install hello-notes result=local-only' \
+  'cybermode: open BROWSER' \
+  'cybermode: browser open local=cybermode://about result=ok' \
+  'cybermode: open CALENDAR' \
+  'cybermode: open TASKS' \
+  'cybermode: tasks saved' \
+  'cybermode: setting wifi-pref on' \
+  'cybermode: setting bluetooth-pref on' \
+  'cybermode: hap info demo.hap' \
+  'cybermode: hap install demo.hap result=registered' \
   'cybermode: close SETTINGS'; do
   grep -Fq "$marker" <(serial) || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done

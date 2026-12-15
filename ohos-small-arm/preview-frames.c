@@ -92,16 +92,44 @@ static void Type(const char *s)
     for (p = s; *p != '\0'; p++) {
         char c = *p;
         int i;
-        g_shift = (c >= 'A' && c <= 'Z');
-        if (c >= 'a' && c <= 'z') {
-            c = (char)(c - 'a' + 'A');
+        int done = 0;
+        g_shift = 0;
+        if (c >= 'A' && c <= 'Z') g_shift = 1;
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        for (i = 0; i < 26 && !done; i++) {
+            if (letters[i] == c) { Press(letterCodes[i]); done = 1; }
         }
-        for (i = 0; i < 26; i++) {
-            if (letters[i] == c) {
-                Press(letterCodes[i]);
+        if (done) continue;
+        if (c >= '1' && c <= '9') { Press(2 + c - '1'); continue; }
+        if (c == '0') { Press(11); continue; }
+        {
+            static const char sym[] = " -=[];'`,./";
+            static const int symCode[] = {57,12,13,26,27,39,40,41,51,52,53};
+            static const char shifted[] = "_+{}:\"~<>?";
+            static const int shiftedCode[] = {12,13,26,27,39,40,41,51,52,53};
+            for (i = 0; sym[i] != '\0'; i++) {
+                if (sym[i] == *p) { Press(symCode[i]); done = 1; break; }
             }
+            if (done) continue;
+            for (i = 0; shifted[i] != '\0'; i++) {
+                if (shifted[i] == *p) { g_shift = 1; Press(shiftedCode[i]); done = 1; break; }
+            }
+            if (done) continue;
+            if (*p == '!') { g_shift = 1; Press(2); }
+            else if (*p == '@') { g_shift = 1; Press(3); }
+            else if (*p == '#') { g_shift = 1; Press(4); }
+            else if (*p == '$') { g_shift = 1; Press(5); }
+            else if (*p == '%') { g_shift = 1; Press(6); }
+            else if (*p == '^') { g_shift = 1; Press(7); }
+            else if (*p == '&') { g_shift = 1; Press(8); }
+            else if (*p == '*') { g_shift = 1; Press(9); }
+            else if (*p == '(') { g_shift = 1; Press(10); }
+            else if (*p == ')') { g_shift = 1; Press(11); }
+            else if (*p == '|') { g_shift = 1; Press(43); }
+            else if (*p == '\\') { Press(43); }
         }
     }
+    g_shift = 0;
 }
 
 /* press on a rect, drag to a target pixel, release: the same sequence QMP sends */
@@ -195,6 +223,13 @@ int main(int argc, char **argv)
     g_screen = SCREEN_HOME;
     g_ptrX = 480;
     g_ptrY = 300;
+    DrawBootSplash(62, "SETTINGS AND APPS");
+    {
+        char path[256];
+        snprintf(path, sizeof(path), "%s/00-boot.ppm", dir);
+        WritePPM(path);
+        printf("wrote %s\n", path);
+    }
     Shot(dir, "01-desktop");
 
     TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
@@ -421,6 +456,97 @@ int main(int argc, char **argv)
     printf("  after closing all z=%d focus=%d\n", g_zCount, g_focus);
     Check(g_zCount == 0 && g_focus == -1, "all windows closed, desktop focused");
     Shot(dir, "28-desktop-clean");
+    /* V14: terminal, su, cypkg */
+    OpenFromMenu(6);
+    Check(g_focus == 6, "terminal opens");
+    Type("help"); Press(28);
+    Type("echo cybermode-v14"); Press(28);
+    Type("ls"); Press(28);
+    Type("pwd"); Press(28);
+    Shot(dir, "30-terminal");
+    Type("su"); Press(28);
+    Check(g_termRoot == 1, "su switches prompt");
+    Type("whoami"); Press(28);
+    Type("cypkg list"); Press(28);
+    Type("cypkg install hello-notes"); Press(28);
+    Check(PkgInstalled("hello-notes"), "cypkg install registers package");
+    Shot(dir, "31-terminal-cypkg");
+    Type("cypkg remove hello-notes"); Press(28);
+    Check(!PkgInstalled("hello-notes"), "cypkg remove unregisters package");
+    Type("exit"); Press(28);
+    Check(g_termRoot == 0, "exit leaves root prompt");
+    CloseByX();
+    /* V14: browser local + offline */
+    OpenFromMenu(7);
+    Check(g_focus == 7, "browser opens");
+    Shot(dir, "32-browser-home");
+    TapPx(BrowserLinkRect(1).x + 40, BrowserLinkRect(1).y + 14);
+    Check(strcmp(g_browseUrl, "cybermode://about") == 0, "browser link navigates");
+    Shot(dir, "33-browser-about");
+    Press(28); /* edit address */
+    {
+        int i;
+        for (i = 0; i < 24; i++) Press(14);
+    }
+    Type("https://example.com"); Press(28);
+    Check(BrowseFind(g_browseUrl) == NULL, "web address is offline page");
+    Shot(dir, "34-browser-offline");
+    CloseByX();
+    /* V14: calendar + tasks */
+    OpenFromMenu(8);
+    Shot(dir, "35-calendar");
+    Press(106);
+    Check(g_calOffset == 1, "calendar next month");
+    CloseByX();
+    OpenFromMenu(9);
+    Type("ship v14"); Press(28);
+    Check(g_taskCount >= 1, "task added");
+    Shot(dir, "36-tasks");
+    TapPx(TaskRowRect(0).x + 60, TaskRowRect(0).y + 14);
+    Check(g_taskDone[0] == 1, "task toggles done");
+    CloseByX();
+    /* V14: connectivity settings */
+    OpenFromMenu(5);
+    TapPx(SettingTabRect(1).x + 40, SettingTabRect(1).y + 15);
+    Check(g_settingsTab == 1, "connectivity tab opens");
+    ClickSetting(8);
+    Check(g_wifiPref == 1, "wifi preference saved");
+    ClickSetting(10);
+    Check(g_btPref == 1, "bluetooth preference saved");
+    Shot(dir, "37-connectivity");
+    CloseByX();
+    LoadSettings();
+    Check(g_wifiPref == 1 && g_btPref == 1, "connectivity prefs survive reload");
+    /* V14: HAP recognition + installer */
+    OpenFromMenu(2);
+    {
+        int row = -1;
+        int i;
+        for (i = 0; i < g_fileCount; i++) {
+            if (g_fileTypes[i] == 'H') row = i;
+        }
+        Check(row >= 0, "demo.hap recognised in Files");
+        if (row >= 0) {
+            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+        }
+    }
+    Check(g_filePreviewOpen && strstr(g_filePreview, "HAP PACKAGE") != NULL,
+          "hap info preview");
+    Shot(dir, "38-hap-info");
+    TapPx(HapInstallRect().x + HapInstallRect().w / 2,
+          HapInstallRect().y + HapInstallRect().h / 2);
+    {
+        char path[160];
+        FILE *f;
+        snprintf(path, sizeof(path), "%s/installed-demo.hap", STORAGE_DIR);
+        f = fopen(path, "rb");
+        Check(f != NULL, "hap installer copies package");
+        if (f != NULL) fclose(f);
+    }
+    Shot(dir, "39-hap-installed");
+    CloseByX();
+    Check(g_zCount == 0 && g_focus == -1, "v14 apps all closed");
+    Shot(dir, "40-desktop-v14");
     TapPx(SurpriseBadgeRect().x + SurpriseBadgeRect().w / 2,
           SurpriseBadgeRect().y + SurpriseBadgeRect().h / 2);
     Shot(dir, "29-surprise");
