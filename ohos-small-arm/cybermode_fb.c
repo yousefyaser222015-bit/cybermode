@@ -447,6 +447,7 @@ static int g_hover = -1; /* hovered launcher tile, -1 for none */
 #define HIT_TASKBAR_APP 11
 #define HIT_TITLE 12
 #define HIT_SETTING 13
+#define HIT_SURPRISE 14
 
 static int g_hitKind = HIT_NONE;
 static int g_hitIndex = -1;
@@ -459,6 +460,9 @@ static int g_fullDirty = 1;
 
 /* the start menu is a popup over the desktop */
 static int g_menuOpen = 0;
+
+/* a small celebration card hidden behind the desktop V11 badge */
+static int g_surpriseOpen = 0;
 
 /* the window can be dragged by its title bar; this is where it sits now */
 #define WIN_HOME_X 80
@@ -1600,6 +1604,12 @@ static struct Rect ShortcutRect(int i)
     return r;
 }
 
+static struct Rect SurpriseBadgeRect(void)
+{
+    struct Rect r = {852, 374, 84, 30};
+    return r;
+}
+
 static struct Rect CalcKeyRect(int row, int col)
 {
     struct Rect r;
@@ -1744,6 +1754,11 @@ static void HitTest(int x, int y)
         return;
     }
     if (g_screen == SCREEN_HOME) {
+        r = SurpriseBadgeRect();
+        if (InRect(&r, x, y)) {
+            g_hitKind = HIT_SURPRISE;
+            return;
+        }
         for (i = 0; i < SHORTCUT_COUNT; i++) {
             if (PointInTile(i, x, y)) {
                 g_hitKind = HIT_TILE;
@@ -1835,6 +1850,13 @@ static void DrawTaskbar(void)
 
     GradientV(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_BG, C_BG2);
     FillRect(0, TASKBAR_Y, WIDTH, 1, C_EDGE_HI);
+    {
+        int i;
+        for (i = 0; i < APP_COUNT; i++) {
+            FillRect(i * (WIDTH / APP_COUNT), TASKBAR_Y, WIDTH / APP_COUNT, 2,
+                     kAppColorDark[i]);
+        }
+    }
 
     FillRoundRect(s.x, s.y, s.w, s.h, 8, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
     FillRect(s.x + 1, s.y + 1, s.w - 2, 1, hot ? C_ACCENT : C_EDGE);
@@ -1865,6 +1887,7 @@ static void DrawStartMenu(void)
     char head[32];
     FillRoundRect(m.x + 4, m.y + 5, m.w, m.h, 12, C_SHADOW);
     Panel(m.x, m.y, m.w, m.h, 12, C_PANEL, C_EDGE_HI);
+    FillRect(m.x + 12, m.y + 1, m.w - 24, 2, C_ACCENT);
     FillRect(m.x + 12, m.y + MENU_HEAD - 1, m.w - 24, 1, C_EDGE);
     DrawText("APPS", m.x + 14, m.y + 9, 2, 3, C_ACCENT);
     snprintf(head, sizeof(head), "%d INSTALLED", APP_COUNT);
@@ -1916,6 +1939,15 @@ static void DrawWallpaper(void)
             }
         }
     }
+    if (ClipSees(620, -80, 340, 260)) {
+        RingCircle(800, 40, 150, 2, kAppColorDark[3]);
+        RingCircle(800, 40, 122, 1, kAppColorDark[4]);
+        RingCircle(800, 40, 94, 1, kAppColorDark[0]);
+    }
+    if (ClipSees(-80, 260, 300, 220)) {
+        RingCircle(60, 430, 132, 1, kAppColorDark[5]);
+        RingCircle(60, 430, 96, 1, kAppColorDark[1]);
+    }
     FillRect(0, TASKBAR_Y - 2, 240, 1, C_ACCENT_D);
 }
 
@@ -1935,11 +1967,12 @@ static void DrawHome(void)
         struct Rect r = ShortcutRect(i);
         int hot = (g_hitKind == HIT_TILE && g_hitIndex == i);
         int pressed = hot && g_btnDown;
+        FillRoundRect(r.x + 3, r.y + 4, r.w, r.h, 10, C_SHADOW);
         Panel(r.x, r.y, r.w, r.h, 10, hot ? C_PANEL_HI : C_PANEL,
               hot ? kAppColor[i] : C_EDGE);
-        if (hot) {
-            FillRect(r.x + 1, r.y + 12, 3, r.h - 24, kAppColor[i]);
-        }
+        FillRect(r.x + 12, r.y + 1, r.w - 24, 1, hot ? kAppColor[i] : C_EDGE_HI);
+        FillRect(r.x + 1, r.y + 12, 3, r.h - 24, hot ? kAppColor[i] : kAppColorDark[i]);
+        DrawText(">", r.x + r.w - 18, r.y + 22, 2, 3, hot ? kAppColor[i] : C_DIM);
         DrawAppIconTile(i, r.x + 10, r.y + 11, 40, hot, pressed);
         DrawText(kAppShort[i], r.x + 58, r.y + 16 + (pressed ? 1 : 0), 2, 3,
                  hot ? kAppColor[i] : C_TEXT);
@@ -1958,7 +1991,11 @@ static void DrawHome(void)
             int cx = 244 + (i % 2) * 356;
             int cy = 60 + (i / 2) * 118;
             int w = 344;
+            FillRoundRect(cx + 3, cy + 4, w, 104, 10, C_SHADOW);
             Panel(cx, cy, w, 104, 10, C_PANEL, C_EDGE);
+            FillRect(cx + 12, cy + 1, w - 24, 1, C_EDGE_HI);
+            FillCircle(cx + w - 20, cy + 22, 5, kAppColor[i]);
+            FillCircle(cx + w - 20, cy + 22, 2, C_PANEL);
             FillRect(cx + 14, cy + 18, 3, 12, C_ACCENT);
             FillRoundRect(cx + 14, cy + 94, w - 28, 3, 1, C_EDGE);
             FillRoundRect(cx + 14, cy + 94, (w - 28) * (i + 2) / 4, 3, 1, C_ACCENT_D);
@@ -1987,9 +2024,16 @@ static void DrawHome(void)
         DrawText(line, 244, 358, 2, 3, C_MUTED);
     }
     DrawText("PRESS START, CLICK A SHORTCUT, OR PRESS 1 TO 6", 244, 384, 2, 3, C_DIM);
-    Panel(852, 374, 84, 30, 8, C_PANEL, C_EDGE_HI);
-    DrawMark(860, 381, 16, C_ACCENT, C_PANEL);
-    DrawText("V11", 882, 382, 2, 3, C_TEXT);
+    {
+        struct Rect b = SurpriseBadgeRect();
+        int hot = (g_hitKind == HIT_SURPRISE);
+        int pressed = hot && g_btnDown;
+        Panel(b.x, b.y, b.w, b.h, 8, pressed ? C_ACCENT_D : (hot ? C_PANEL_HI : C_PANEL),
+              hot ? C_ACCENT : C_EDGE_HI);
+        DrawMark(b.x + 8, b.y + 7 + (pressed ? 1 : 0), 16, hot ? C_TEXT : C_ACCENT,
+                 pressed ? C_ACCENT_D : C_PANEL);
+        DrawText("V11", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
+    }
 }
 
 static struct Rect ClockSecondsRect(void)
@@ -2018,7 +2062,8 @@ static void DrawWindowChrome(int app)
     int pressed = hot && g_btnDown;
     int grab = (g_hitKind == HIT_TITLE);
 
-    FillRoundRect(g_winX + 5, g_winY + 7, WIN_W, WIN_H, 14, C_SHADOW);
+    FillRoundRect(g_winX + 8, g_winY + 10, WIN_W, WIN_H, 14, C_SHADOW);
+    FillRoundRect(g_winX + 4, g_winY + 5, WIN_W, WIN_H, 14, C_HOLE);
     Panel(g_winX, g_winY, WIN_W, WIN_H, 14, C_PANEL, C_EDGE_HI);
 
     FillRoundRect(g_winX + 1, g_winY + 1, WIN_W - 2, TITLE_H, 13,
@@ -2521,6 +2566,36 @@ static void DrawSettingsScreen(void)
     DrawText(line, CX + 16, y + 54, 2, 2, C_DIM);
 }
 
+/* Hidden behind the V11 badge: a static celebration card. It is drawn from
+ * the same primitives as the rest of the desktop, so it needs no assets and
+ * repaints only when opened or closed. */
+static void DrawSurprise(void)
+{
+    int i;
+    int x = 280;
+    int y = 92;
+    int w = 400;
+    int h = 248;
+    FillRoundRect(x + 6, y + 8, w, h, 16, C_SHADOW);
+    Panel(x, y, w, h, 16, C_PANEL, C_ACCENT);
+    FillRect(x + 24, y + 18, w - 48, 2, C_ACCENT_D);
+    for (i = 0; i < 24; i++) {
+        int cx = x + 28 + (i * 53) % (w - 56);
+        int cy = y + 30 + (i * 37) % 54;
+        FillCircle(cx, cy, (i % 3) + 1, kAppColor[i % APP_COUNT]);
+    }
+    RingCircle(x + w / 2, y + 74, 34, 2, C_EDGE_HI);
+    RingCircle(x + w / 2, y + 74, 25, 1, C_ACCENT_D);
+    DrawMark(x + w / 2 - 16, y + 58, 32, C_ACCENT, C_PANEL);
+    DrawTextCentered("SURPRISE!", x + w / 2, y + 118, 4, 4, C_TEXT);
+    DrawTextCentered("CYBERMODE V11 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
+    DrawTextCentered("BUILT WHILE YOU WERE AWAY", x + w / 2, y + 172, 2, 2, C_MUTED);
+    for (i = 0; i < APP_COUNT; i++) {
+        DrawAppIconTile(i, x + 104 + i * 34, y + 194, 26, 0, 0);
+    }
+    DrawTextCentered("CLICK ANYWHERE TO CLOSE", x + w / 2, y + h - 22, 2, 2, C_DIM);
+}
+
 static void DrawScene(void)
 {
     DrawWallpaper();
@@ -2543,6 +2618,9 @@ static void DrawScene(void)
         DrawStartMenu();
     }
     DrawStatusBar();
+    if (g_surpriseOpen) {
+        DrawSurprise();
+    }
 }
 
 /* ---------- overlays: the parts that move on their own ---------- */
@@ -2803,6 +2881,7 @@ static struct Rect HitRect(int kind, int index)
         case HIT_CLOSE: r = CloseRect(); break;
         case HIT_TITLE: r = TitleRect(); break;
         case HIT_LIST: r = ListButtonRect(); break;
+        case HIT_SURPRISE: r = SurpriseBadgeRect(); break;
         default: break;
     }
     if (r.w > 0 && r.h > 0) {
@@ -2830,6 +2909,7 @@ static void OpenApp(int app)
         return;
     }
     g_menuOpen = 0;
+    g_surpriseOpen = 0;
     if (app == 4) {
         SysInfoRefresh();
     } else if (app == 0) {
@@ -2937,6 +3017,12 @@ static void HandleClick(int x, int y)
 {
     int kind;
     int index;
+    if (g_surpriseOpen) {
+        g_surpriseOpen = 0;
+        g_fullDirty = 1;
+        printf("cybermode: surprise closed\n");
+        return;
+    }
     HitTest(x, y);
     kind = g_hitKind;
     index = g_hitIndex;
@@ -2953,6 +3039,12 @@ static void HandleClick(int x, int y)
             break;
         case HIT_START:
             ToggleStartMenu();
+            break;
+        case HIT_SURPRISE:
+            g_surpriseOpen = 1;
+            snprintf(g_status, sizeof(g_status), "SURPRISE");
+            g_fullDirty = 1;
+            printf("cybermode: surprise open\n");
             break;
         case HIT_MENU_ITEM:
             OpenApp(index);
@@ -3007,7 +3099,11 @@ static void HandleKey(int code)
         return;
     }
     if (code == 1 || code == 158) {
-        if (g_menuOpen) {
+        if (g_surpriseOpen) {
+            g_surpriseOpen = 0;
+            g_fullDirty = 1;
+            printf("cybermode: surprise closed\n");
+        } else if (g_menuOpen) {
             ToggleStartMenu();
         } else if (g_screen == SCREEN_FILES && g_filePreviewOpen) {
             g_filePreviewOpen = 0;
