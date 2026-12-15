@@ -1,25 +1,25 @@
 # Cybermode Lite Desktop for OpenHarmony ARM QEMU
 
-Cybermode is a lightweight OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_virt` board. A single native application draws the desktop directly into the 960×480 virtio framebuffer. The image avoids a window manager, compositor, graphics framework, and service manager.
+Cybermode is a lightweight OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_virt` board. A single native application draws the desktop directly into the 960×480 virtio framebuffer. The image avoids a compositor, graphics framework, and service manager; the app itself is the window manager.
 
 ## Built-in apps
 
 - **Notes** — type with the virtual keyboard; notes are saved to `/storage/data/notes.txt`.
-- **Calculator** — click the keypad or use the keyboard for addition, subtraction, multiplication, and division.
-- **Files** — browse `/storage/data` and preview regular text files up to 2 KB. The list is sorted, directories first.
+- **Calculator** — click the keypad or use the keyboard; decimal point and backspace included.
+- **Files** — browse `/storage/data` (up to 32 entries, PgUp/PgDn or wheel to scroll) and preview regular text files up to 2 KB with scrolling. The list is sorted, directories first.
 - **Clock** — an analog face plus digital seconds for Africa/Cairo, next to UTC and Egypt's daylight-saving rule.
 - **System** — the OpenHarmony version, ARM board, framebuffer, input device, and build details.
 - **Settings** — accent colour, 12/24-hour clock and desktop cards; saved to `/storage/data/settings.txt` and reloaded at boot.
 
 ## The interface
 
-The desktop is window based, with a real window manager in V12. A glass status bar carries the wordmark, a V12 badge, the active app, free RAM read from `/proc/meminfo`, a running-app count and the clock. The left column holds shortcut cards for all six apps; the middle carries a hero panel, three live widgets (system, display, input) and a window-controls guide; the bottom is a dock with START plus one slot per app. A filled dot under a dock icon means the app is running, a hollow dot means it is minimised, and a pill behind the icon marks the active window. Clicking a running app restores it with its content and window geometry intact; clicking the active app minimises it. Switching apps keeps the previous one running in the dock.
+The desktop is window based, with a multitasking window manager in V13: several app windows can be open on the desktop at once, stacked in z-order. Clicking a window raises and focuses it; the focused window has a coloured frame, the others sit underneath intact. A glass status bar carries the wordmark, a V13 badge, the active app, free RAM read from `/proc/meminfo`, a running-app count and the clock. The left column holds shortcut cards for all six apps; the middle carries a hero panel, three live widgets (system, display, input) and a window-controls guide; the bottom is a dock with START plus one slot per app. A filled dot under a dock icon means the app is running, a hollow dot means it is minimised, and a pill behind the icon marks the active window. Clicking a running app restores it with its content and window geometry intact; clicking the active app minimises it. Switching apps keeps every other window open underneath; minimising reveals and focuses the next window.
 
-START opens a glass launcher panel with a user/system card and a 3x2 grid of large app tiles, each with its identity-colour icon, name, tag and a running indicator. Every app has one identity colour that follows it across shortcuts, launcher, dock, status bar and window frame.
+START opens a glass launcher panel with a user/system card, a search box (type to filter, Enter opens the first match) and a 3x2 grid of large app tiles, each with its identity-colour icon, name, tag and a running indicator. Every app has one identity colour that follows it across shortcuts, launcher, dock, status bar and window frame.
 
-Every window has three large controls at the top right — minimise, maximise/restore and close — plus a labelled red **EXIT APP** button in the footer, so leaving an app is unmissable with the pointer alone over VNC. Maximised windows fill the desktop between the status bar and the dock and restore to their previous size and position. Windows drag by the title bar (clamped to the desktop), open with a short slide-in transition composed off-screen, and F1 minimises, F2 maximises, ESC closes, and keys 1-6 open apps from the desktop. Hover, pressed and selected states repaint only the damaged rectangle.
+Every window has three large controls at the top right — minimise, maximise/restore and close — plus a labelled red **EXIT APP** button in the footer, so leaving an app is unmissable with the pointer alone over VNC. Maximised windows fill the desktop between the status bar and the dock and restore to their previous size and position. Windows drag by the title bar (clamped to the desktop; dropping one against the top edge maximises it), resize by the bottom-right corner grip down to each app's minimum layout size, and open with a short slide-in transition composed off-screen. F1 minimises, F2 maximises, F3 (or Ctrl+Tab) opens the task switcher, ESC closes, and keys 1-6 open apps from the desktop. A toast line confirms actions such as saved settings. Hover, pressed and selected states repaint only the damaged rectangle.
 
-This is an ArkUI-inspired look, drawn by the app itself. It is not ArkUI: there is no compositor, widget toolkit, layout engine or GPU. One window is visible at a time and windows cannot overlap or be freely resized, but running/minimised/maximised state, per-app geometry and dock switching are real.
+This is an ArkUI-inspired look, drawn by the app itself. It is not ArkUI: there is no compositor, widget toolkit, layout engine or GPU. Overlapping windows, z-order, focus, drag, resize, minimise/maximise and dock switching are real, composed back-to-front into the off-screen frame; each window is clipped to its own frame so content never spills onto a window underneath.
 
 ## Presentation: why it does not flicker
 
@@ -30,7 +30,7 @@ This build separates composition from presentation:
 - `g_back` is a full 960×480 off-screen frame. `DrawScene()` is a pure function of the app state and paints into it, clipped.
 - `DrawOverlays()` paints the parts that move on their own: the pointer, the header clock, the clock app's seconds.
 - `FlushRect()` is the only code that writes to `/dev/fb0`, and it copies one finished rectangle at a time. The visible framebuffer is never cleared.
-- Redraws are damage driven. A pointer move republishes the union of the old and new cursor rectangles; a clock tick republishes the clock rectangle; a keypress or screen change republishes the frame. With no input, nothing is repainted.
+- Redraws are damage driven. A pointer move republishes the union of the old and new cursor rectangles; a clock tick republishes the clock rectangle; a keypress or screen change republishes the frame. With no input, nothing is repainted unless a displayed value changes (the clock minute, or the whole-MB free-RAM reading in the status bar and SYSTEM widget), and then only that value's rectangle.
 - Since V11, hover and press states are damage driven too: crossing a control repaints only that control's rectangle (old and new), and touching dirty rectangles are coalesced into one publish. Before, every hover change recomposed and republished the whole 960×480 frame, which was the main source of visible lag while moving the pointer under TCG.
 
 The QEMU test checks this instead of trusting it: `verify-steady.py` captures consecutive frames with no input, requires them to be identical except the header clock, and requires the app's own full-redraw counter to stay unchanged across a fresh status line.

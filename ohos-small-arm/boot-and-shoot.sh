@@ -351,6 +351,52 @@ sleep 1
 grep -Fq 'cybermode: close NOTES' <(serial) || { echo "EXIT APP did not close NOTES"; tail -40 "$LOG"; exit 1; }
 shot 23-after-exit.png
 
+# V13 multitasking, pointer only: NOTES and CALCULATOR open together, the
+# lower window is raised by clicking its exposed title bar, dragged over the
+# other, minimised to reveal it, restored from the dock, and START search
+# opens CLOCK by typing. Everything is closed again before the reboot check.
+tapui dock 0
+sleep 2
+grep -Fq 'cybermode: open NOTES' <(serial) || { echo "dock did not reopen NOTES"; tail -40 "$LOG"; exit 1; }
+tapui dock 1
+sleep 2
+grep -Fq 'cybermode: open CALCULATOR' <(serial) || { echo "dock did not open CALCULATOR over NOTES"; tail -40 "$LOG"; exit 1; }
+shot 24-multi-window.png
+read -r fx fy < <(python3 -c "print(round(120.5/960,5), round(70.5/480,5))")
+echo "tap exposed NOTES title at 120,70 -> $fx $fy"
+act tap "$fx" "$fy"
+sleep 1
+grep -Fq 'cybermode: focus NOTES' <(serial) || { echo "clicking the lower window did not focus NOTES"; tail -40 "$LOG"; exit 1; }
+dragby 40 20
+sleep 1
+shot 25-notes-raised.png
+grep -Fq 'cybermode: drag end NOTES 120 76' <(serial) || { echo "NOTES did not drag over CALCULATOR"; serial | grep 'cybermode: drag' | tail -5; exit 1; }
+tapui minimize
+sleep 1
+grep -Fq 'cybermode: minimize NOTES' <(serial) || { echo "minimise did not reveal CALCULATOR"; tail -40 "$LOG"; exit 1; }
+tapui dock 0
+sleep 2
+grep -Fq 'cybermode: restore NOTES' <(serial) || { echo "dock did not restore NOTES over CALCULATOR"; tail -40 "$LOG"; exit 1; }
+tapui start
+sleep 1
+act type clo
+sleep 1
+shot 26-start-search.png
+act key ret
+sleep 2
+grep -Fq 'cybermode: open CLOCK' <(serial) || { echo "START search did not open CLOCK"; tail -40 "$LOG"; exit 1; }
+shot 27-search-clock.png
+closeapp CLOCK
+tapui dock 1
+sleep 1
+closeapp CALCULATOR
+tapui dock 0
+sleep 1
+tapui exit
+sleep 1
+grep -Fq 'cybermode: close NOTES' <(serial) || { echo "EXIT APP did not close NOTES after multitasking"; tail -40 "$LOG"; exit 1; }
+shot 28-desktop-clean.png
+
 readback=$(serial | grep 'settings readback' | tail -1)
 if [[ "$readback" != *"accent=amber clock24=0 cards=0"* ]]; then
   echo "the settings file does not hold the three toggles: $readback"
@@ -429,6 +475,8 @@ for marker in \
   'cybermode: restore NOTES' \
   'cybermode: maximize NOTES' \
   'cybermode: unmaximize NOTES' \
+  'cybermode: focus NOTES' \
+  'cybermode: start search clo' \
   'cybermode: close SETTINGS'; do
   grep -Fq "$marker" <(serial) || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done

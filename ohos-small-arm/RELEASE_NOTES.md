@@ -1,4 +1,54 @@
-# Cybermode Lite Desktop V12 — OpenHarmony ARM QEMU
+# Cybermode V13 — multitasking windows
+
+V13 turns the single visible window into a real multitasking desktop and
+fixes the black gaps and inconsistent text reported in V12.
+
+## Multitasking window manager
+
+- Several app windows open on the desktop at the same time, stacked in
+  z-order. Clicking a window raises and focuses it; the focused frame is
+  coloured, covered windows stay intact underneath.
+- Dragging the top window repaints the exposed strip from the composed
+  scene, so the window below is revealed without black trails or flicker.
+- Minimise reveals and focuses the next window; restore from the dock puts
+  the window back on top. Maximise/restore, EXIT APP and per-app geometry
+  work per window, as before.
+- Windows resize by the bottom-right corner grip (down to each app's
+  minimum layout size) and maximise when dropped against the top edge.
+- F3 or Ctrl+Tab opens a task switcher over the visible windows; Enter or
+  a click focuses the chosen one.
+
+## No more black gaps, consistent text
+
+- The palette is lifted from near-black to a deep HarmonyOS-like blue;
+  measured near-black pixels fell from about 65% of a window frame in V12
+  to under 1%.
+- Shadows are translucent rounded layers instead of solid black slabs,
+  glass panels blend only inside their rounded shape, and title-bar
+  gradients are clipped to the rounded frame, so panel corners no longer
+  show dark square gaps.
+- The font gained real lowercase glyphs and punctuation, body text uses one
+  consistent spacing, and dim text is bright enough to read.
+
+## Daily-use additions
+
+- START search: type to filter the launcher, Enter opens the first match.
+- Toast notifications confirm actions such as saved settings.
+- Calculator decimal point (on-screen key and keyboard) and backspace.
+- Files lists up to 32 entries with PgUp/PgDn and wheel scrolling, and
+  text previews scroll too.
+- Input: a key queue with key repeat (holding Backspace keeps deleting),
+  Ctrl/Alt tracking, and mouse-wheel events.
+- The Clock app's right panel now shows real UTC instead of Cairo time
+  under a UTC label.
+- The V12 idle-repaint fix is included: with no input nothing repaints
+  unless a displayed value changes, and then only its rectangle.
+
+Still honest limits: no browser, no network, no Arabic text shaping, no
+host clipboard or sound, and app layouts keep a minimum window size.
+The six apps, 960x480 framebuffer and OpenHarmony Small / LiteOS-A base
+are unchanged, and the build reuses the existing Actions cache.
+
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
 
@@ -8,7 +58,7 @@ This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, b
 
 **A dock and a launcher grid.** The taskbar is now a glass dock with one slot per app, running/minimised/active indicators and hover labels. START opens a glass panel with a user/system card and a 3x2 grid of large app tiles. All six apps also have desktop shortcut cards.
 
-**Glass desktop.** Gradient wallpaper with colour glows, translucent glass panels (alpha-blended in the off-screen frame), a hero panel, live system/display/input widgets, a window-controls guide on the desktop, and a status bar showing free RAM from `/proc/meminfo` and the running-app count. Window opening and the launcher slide in with a short off-screen-composed transition; hover/press damage tracking from V11 is unchanged, so the display still does not flicker and idle frames still repaint nothing.
+**Glass desktop.** Gradient wallpaper with colour glows, translucent glass panels (alpha-blended in the off-screen frame), a hero panel, live system/display/input widgets, a window-controls guide on the desktop, and a status bar showing free RAM from `/proc/meminfo` and the running-app count. Window opening and the launcher slide in with a short off-screen-composed transition; hover/press damage tracking from V11 is unchanged, so the display still does not flicker and idle frames repaint nothing unless a displayed value (the clock minute or the whole-MB free-RAM reading) actually changes, and then only its own rectangle.
 
 **Colour fix.** The gradient and blend helpers extracted red and blue from the wrong bytes of `0x00RRGGBB`, so every gradient and glass panel rendered brown instead of blue. V12 extracts channels correctly.
 

@@ -28,6 +28,11 @@ EXPECTED = (
     "21-minimized.png",
     "22-maximized.png",
     "23-after-exit.png",
+    "24-multi-window.png",
+    "25-notes-raised.png",
+    "26-start-search.png",
+    "27-search-clock.png",
+    "28-desktop-clean.png",
 )
 
 # Frames that legitimately look like the desktop: they are the proof that a window
@@ -39,6 +44,7 @@ DESKTOP_LIKE = {
     "19-reboot-desktop.png",
     "21-minimized.png",
     "23-after-exit.png",
+    "28-desktop-clean.png",
 }
 
 
@@ -54,6 +60,13 @@ def main(directory: str) -> int:
             raise SystemExit(f"unexpected resolution for {name}: {image.size}")
         if len(image.getcolors(960 * 480) or []) < 6:
             raise SystemExit(f"screenshot appears blank: {name}")
+        near_black = sum(
+            1 for r, g, b in image.getdata() if r < 16 and g < 24 and b < 32
+        )
+        if near_black > 960 * 480 // 10:
+            raise SystemExit(
+                f"screenshot has black gaps: {name} ({near_black} near-black pixels)"
+            )
         images[name] = image
 
     desktop = images["01-desktop.png"]
