@@ -1,3 +1,17 @@
+# Cybermode Lite Desktop V11 — OpenHarmony ARM QEMU
+
+This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
+
+## What changed in V11
+
+**Hover no longer repaints the whole screen.** Composition was already off-screen, so the desktop did not flicker, but every hover or press change still recomposed and republished the entire 960×480 frame. Under TCG that made the pointer feel heavy while crossing the desktop. V11 repaints only the rectangle of the control the pointer left and the one it entered, and coalesces touching dirty rectangles into a single publish. The idle proof is unchanged: with no input nothing repaints, and the QEMU steady-state check still requires identical frames and a still full-redraw counter.
+
+**Every app has an identity colour and an icon tile.** Notes, Calculator, Files, Clock, System and Settings each keep the same coloured tile on the desktop shortcut cards, in the START launcher, on the taskbar chip and in the window title bar, whose accent line now uses the app colour too. Settings previously drew no icon at all; it now has a sliders glyph. Shortcut entries are proper cards with hover and pressed states instead of bare text rows.
+
+**A static wallpaper.** Gradient, ring clusters and a dot grid, drawn from primitives with no image assets. It is a pure function of position, so a clipped partial repaint reproduces exactly the pixels it overwrites, and the decoration is skipped when the repaint rectangle cannot see it.
+
+No browser was added, no app or layout rectangle moved, and the 960×480 framebuffer, window size and pointer-only test contract are unchanged.
+
 # Cybermode Lite Desktop V10 — OpenHarmony ARM QEMU
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
