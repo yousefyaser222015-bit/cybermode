@@ -37,6 +37,7 @@ static void Compose(void)
 static void Shot(const char *dir, const char *name)
 {
     char path[256];
+    g_anim = 0; /* settled frame, as the QEMU screenshots are */
     snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
     Compose();
     WritePPM(path);
@@ -280,5 +281,24 @@ int main(int argc, char **argv)
     LoadSettings();
     printf("  after reload accent=%d clock24=%d cards=%d\n", g_accentSel, g_clock24, g_showCards);
     Shot(dir, "17-reboot-desktop");
+
+    /* V12 window manager: minimise to the dock, restore, maximise, exit */
+    OpenFromMenu(0);
+    TapPx(MinimizeRect().x + MinimizeRect().w / 2, MinimizeRect().y + MinimizeRect().h / 2);
+    printf("  after minimize screen=%d minimized=%d\n", g_screen, g_minimized[0]);
+    Shot(dir, "18-minimized");
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    printf("  after dock restore screen=%d\n", g_screen);
+    TapPx(MaximizeRect().x + MaximizeRect().w / 2, MaximizeRect().y + MaximizeRect().h / 2);
+    printf("  after maximize win=%d,%d %dx%d max=%d\n", g_winX, g_winY, g_winW, g_winH, g_winMax);
+    Shot(dir, "19-maximized");
+    TapPx(MaximizeRect().x + MaximizeRect().w / 2, MaximizeRect().y + MaximizeRect().h / 2);
+    printf("  after restore win=%d,%d %dx%d max=%d\n", g_winX, g_winY, g_winW, g_winH, g_winMax);
+    TapPx(ExitRect().x + ExitRect().w / 2, ExitRect().y + ExitRect().h / 2);
+    printf("  after exit screen=%d running=%d\n", g_screen, g_running[0]);
+    Shot(dir, "20-after-exit");
+    TapPx(SurpriseBadgeRect().x + SurpriseBadgeRect().w / 2,
+          SurpriseBadgeRect().y + SurpriseBadgeRect().h / 2);
+    Shot(dir, "21-surprise");
     return 0;
 }

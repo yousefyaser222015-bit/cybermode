@@ -325,6 +325,32 @@ shot 17-settings-changed.png
 closeapp SETTINGS
 sleep 1
 shot 18-desktop-amber.png
+
+# V12 window manager, pointer only: minimise NOTES to the dock, restore it
+# from the dock, maximise, restore the size, then leave with EXIT APP.
+tapui dock 0
+sleep 2
+grep -Fq 'cybermode: open NOTES' <(serial) || { echo "dock did not open NOTES"; tail -40 "$LOG"; exit 1; }
+shot 20-notes-dock.png
+tapui minimize
+sleep 1
+grep -Fq 'cybermode: minimize NOTES' <(serial) || { echo "minimise button did not minimise NOTES"; tail -40 "$LOG"; exit 1; }
+shot 21-minimized.png
+tapui dock 0
+sleep 2
+grep -Fq 'cybermode: restore NOTES' <(serial) || { echo "dock did not restore NOTES"; tail -40 "$LOG"; exit 1; }
+tapui maximize
+sleep 1
+grep -Fq 'cybermode: maximize NOTES' <(serial) || { echo "maximise button did not maximise NOTES"; tail -40 "$LOG"; exit 1; }
+shot 22-maximized.png
+tapui maximize
+sleep 1
+grep -Fq 'cybermode: unmaximize NOTES' <(serial) || { echo "maximise button did not restore NOTES size"; tail -40 "$LOG"; exit 1; }
+tapui exit
+sleep 1
+grep -Fq 'cybermode: close NOTES' <(serial) || { echo "EXIT APP did not close NOTES"; tail -40 "$LOG"; exit 1; }
+shot 23-after-exit.png
+
 readback=$(serial | grep 'settings readback' | tail -1)
 if [[ "$readback" != *"accent=amber clock24=0 cards=0"* ]]; then
   echo "the settings file does not hold the three toggles: $readback"
@@ -399,6 +425,10 @@ for marker in \
   'cybermode: setting cards hidden' \
   'cybermode: settings saved' \
   'cybermode: settings readback' \
+  'cybermode: minimize NOTES' \
+  'cybermode: restore NOTES' \
+  'cybermode: maximize NOTES' \
+  'cybermode: unmaximize NOTES' \
   'cybermode: close SETTINGS'; do
   grep -Fq "$marker" <(serial) || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done

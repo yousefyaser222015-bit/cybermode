@@ -81,8 +81,11 @@ static uint32_t C_ACCENT_D = C_ACCENT_CYAN_D;
 #define C_TITLE_HI 0x001B3547u
 #define C_DANGER 0x00D9564Au
 #define C_DANGER_D 0x007A2A24u
+#define C_GLASS 0x00142638u
+#define C_GLASS_HI 0x001E3A52u
+#define C_GLOW 0x000E4A56u
 
-/* V11: one identity colour per app, used for its icon tile everywhere the app
+/* V12: one identity colour per app, used for its icon tile everywhere the app
  * appears (desktop, launcher, taskbar, title bar). Drawn from primitives only,
  * so the desktop still carries no image assets. */
 static const uint32_t kAppColor[6] = {0x0019D2C8u, 0x00E8A33Du, 0x0054D96Bu,
@@ -211,9 +214,9 @@ static void BlendPixel(int x, int y, uint32_t color, int alpha)
     r = (int)(dst & 0xFFu);
     g = (int)((dst >> 8) & 0xFFu);
     b = (int)((dst >> 16) & 0xFFu);
-    r = (r * (255 - alpha) + (int)(color & 0xFFu) * alpha) / 255;
+    r = (r * (255 - alpha) + (int)((color >> 16) & 0xFFu) * alpha) / 255;
     g = (g * (255 - alpha) + (int)((color >> 8) & 0xFFu) * alpha) / 255;
-    b = (b * (255 - alpha) + (int)((color >> 16) & 0xFFu) * alpha) / 255;
+    b = (b * (255 - alpha) + (int)(color & 0xFFu) * alpha) / 255;
     *p = (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16);
 }
 
@@ -276,6 +279,56 @@ static void Panel(int x, int y, int w, int h, int r, uint32_t fill, uint32_t edg
 {
     FillRoundRect(x, y, w, h, r, edge);
     FillRoundRect(x + 1, y + 1, w - 2, h - 2, r > 0 ? r - 1 : 0, fill);
+}
+
+/* Blend a whole rectangle with a colour: the glass material of V12. Panels
+ * drawn with this let the wallpaper glow through instead of sitting on it as
+ * flat opaque slabs, which is most of the ArkUI-like depth on this desktop. */
+static void BlendRect(int x, int y, int w, int h, uint32_t color, int alpha)
+{
+    int j;
+    int i;
+    int sr = (int)((color >> 16) & 0xFFu);
+    int sg = (int)((color >> 8) & 0xFFu);
+    int sb = (int)(color & 0xFFu);
+    if (alpha <= 0 || w <= 0 || h <= 0) {
+        return;
+    }
+    if (alpha > 255) {
+        alpha = 255;
+    }
+    for (j = y; j < y + h; j++) {
+        uint32_t *row;
+        if (j < g_clipY || j >= g_clipY + g_clipH) {
+            continue;
+        }
+        row = g_back + (size_t)j * WIDTH;
+        for (i = x; i < x + w; i++) {
+            uint32_t dst;
+            int r;
+            int g;
+            int b;
+            if (i < g_clipX || i >= g_clipX + g_clipW) {
+                continue;
+            }
+            dst = row[i];
+            r = (int)(dst & 0xFFu);
+            g = (int)((dst >> 8) & 0xFFu);
+            b = (int)((dst >> 16) & 0xFFu);
+            r = (r * (255 - alpha) + sr * alpha) / 255;
+            g = (g * (255 - alpha) + sg * alpha) / 255;
+            b = (b * (255 - alpha) + sb * alpha) / 255;
+            row[i] = (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16);
+        }
+    }
+}
+
+static void GlassPanel(int x, int y, int w, int h, int r, uint32_t tint, int alpha,
+                       uint32_t edge)
+{
+    FillRoundRect(x, y, w, h, r, edge);
+    BlendRect(x + 1, y + 1, w - 2, h - 2, tint, alpha);
+    FillRect(x + r, y + 1, w - 2 * r, 1, C_EDGE_HI);
 }
 
 static void FillCircle(int cx, int cy, int radius, uint32_t color)
@@ -370,12 +423,12 @@ static int CosDeg(int deg)
 static void GradientV(int x, int y, int w, int h, uint32_t top, uint32_t bot)
 {
     int j;
-    int tr = (int)(top & 0xFFu);
+    int tr = (int)((top >> 16) & 0xFFu);
     int tg = (int)((top >> 8) & 0xFFu);
-    int tb = (int)((top >> 16) & 0xFFu);
-    int br = (int)(bot & 0xFFu);
+    int tb = (int)(top & 0xFFu);
+    int br = (int)((bot >> 16) & 0xFFu);
     int bg = (int)((bot >> 8) & 0xFFu);
-    int bb = (int)((bot >> 16) & 0xFFu);
+    int bb = (int)(bot & 0xFFu);
     for (j = 0; j < h; j++) {
         int r = tr + (br - tr) * j / (h > 1 ? h - 1 : 1);
         int g = tg + (bg - tg) * j / (h > 1 ? h - 1 : 1);
@@ -426,7 +479,7 @@ static int g_filePreviewError = 0;
 #define SCREEN_SETTINGS 6
 
 #define APP_COUNT 6
-#define SHORTCUT_COUNT 5
+#define SHORTCUT_COUNT 6
 
 static int g_screen = SCREEN_HOME;
 static int g_selected = -1;
@@ -448,6 +501,9 @@ static int g_hover = -1; /* hovered launcher tile, -1 for none */
 #define HIT_TITLE 12
 #define HIT_SETTING 13
 #define HIT_SURPRISE 14
+#define HIT_MINIMIZE 15
+#define HIT_MAXIMIZE 16
+#define HIT_EXIT 17
 
 static int g_hitKind = HIT_NONE;
 static int g_hitIndex = -1;
@@ -461,7 +517,7 @@ static int g_fullDirty = 1;
 /* the start menu is a popup over the desktop */
 static int g_menuOpen = 0;
 
-/* a small celebration card hidden behind the desktop V11 badge */
+/* a small celebration card hidden behind the desktop V12 badge */
 static int g_surpriseOpen = 0;
 
 /* the window can be dragged by its title bar; this is where it sits now */
@@ -469,6 +525,25 @@ static int g_surpriseOpen = 0;
 #define WIN_HOME_Y 56
 static int g_winX = WIN_HOME_X;
 static int g_winY = WIN_HOME_Y;
+static int g_winW = 800;
+static int g_winH = 320;
+static int g_winMax = 0;
+
+/* V12 window manager state: every app can be running, minimised to the dock,
+ * maximised, and switched to without losing its place or its content. One
+ * window is visible at a time (there is still no compositor), but the dock
+ * shows all six apps with running indicators, clicking a running app
+ * restores it, and clicking the active app minimises it. */
+static int g_running[APP_COUNT] = {0, 0, 0, 0, 0, 0};
+static int g_minimized[APP_COUNT] = {0, 0, 0, 0, 0, 0};
+static int g_appX[APP_COUNT] = {80, 80, 80, 80, 80, 80};
+static int g_appY[APP_COUNT] = {56, 56, 56, 56, 56, 56};
+static int g_appW[APP_COUNT] = {800, 800, 800, 800, 800, 800};
+static int g_appH[APP_COUNT] = {320, 320, 320, 320, 320, 320};
+static int g_appMax[APP_COUNT] = {0, 0, 0, 0, 0, 0};
+
+/* short slide-in transition, counted down by the main loop (8 x 20 ms) */
+static int g_anim = 0;
 static int g_dragActive = 0;
 static int g_dragDX = 0;
 static int g_dragDY = 0;
@@ -488,7 +563,7 @@ static unsigned long g_uptimeSec;
 static int g_memOk;
 static int g_uptimeOk;
 
-static void SysInfoRefresh(void)
+static void SysInfoRefreshInner(int logIt)
 {
     FILE *f;
     char line[128];
@@ -527,8 +602,15 @@ static void SysInfoRefresh(void)
         }
         fclose(f);
     }
-    printf("cybermode: sysinfo mem %d %lu/%lu kB uptime %d %lu s\n", g_memOk, g_memFreeKb,
-           g_memTotalKb, g_uptimeOk, g_uptimeSec);
+    if (logIt) {
+        printf("cybermode: sysinfo mem %d %lu/%lu kB uptime %d %lu s\n", g_memOk,
+               g_memFreeKb, g_memTotalKb, g_uptimeOk, g_uptimeSec);
+    }
+}
+
+static void SysInfoRefresh(void)
+{
+    SysInfoRefreshInner(1);
 }
 
 struct Glyph {
@@ -586,6 +668,7 @@ static const struct Glyph kGlyphs[] = {
     {'=', {0, 0, 0x1F, 0, 0x1F, 0, 0}},
     {'_', {0, 0, 0, 0, 0, 0, 0x1F}},
     {'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04}},
+    {'!', {0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04}},
 };
 
 static const uint8_t *Glyph(char c)
@@ -1511,9 +1594,11 @@ static void EnterDir(int index)
 /* every app runs in a window: frame, title bar, close control, hint strip.
  * The window is smaller than the screen so it can be dragged around on it; its
  * position lives in g_winX/g_winY, the size is fixed. */
-#define WIN_W 800
-#define WIN_H 320
-#define TITLE_H 36
+#define WIN_W g_winW
+#define WIN_H g_winH
+#define WIN_NORMAL_W 800
+#define WIN_NORMAL_H 320
+#define TITLE_H 44
 #define CX (g_winX + 16)
 #define CY (g_winY + TITLE_H + 8)
 #define CW (WIN_W - 32)
@@ -1525,20 +1610,22 @@ static void EnterDir(int index)
 #define START_W 104
 #define START_H 36
 #define MENU_X 8
-#define MENU_W 300
-#define MENU_HEAD 30
-#define MENU_ITEM_H 44
-#define MENU_Y (TASKBAR_Y - 10 - (APP_COUNT * MENU_ITEM_H + MENU_HEAD + 8))
-#define SHORTCUT_X 28
-#define SHORTCUT_Y 52
-#define SHORTCUT_W 190
-#define SHORTCUT_H 62
+#define MENU_W 532
+#define MENU_HEAD 78
+#define MENU_ITEM_W 164
+#define MENU_ITEM_H 96
+#define MENU_H (MENU_HEAD + 2 * MENU_ITEM_H + 18)
+#define MENU_Y (TASKBAR_Y - 12 - MENU_H)
+#define SHORTCUT_X 24
+#define SHORTCUT_Y 46
+#define SHORTCUT_W 196
+#define SHORTCUT_H 56
 
 static const char *kAppNames[APP_COUNT] = {"NOTES",  "CALCULATOR", "FILES",
                                            "CLOCK",  "SYSTEM",     "SETTINGS"};
 static const char *kAppShort[APP_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM", "CONFIG"};
 static const char *kAppTags[APP_COUNT] = {"LOCAL TEXT", "BASIC MATH", "DATA FOLDER",
-                                          "CAIRO TIME", "ABOUT",      "THIS MACHINE"};
+                                          "CAIRO TIME", "ABOUT",      "CUSTOMIZE"};
 static const char *kAppHints[APP_COUNT] = {
     "TYPE TO WRITE - ENTER NEW LINE - BACKSPACE DELETE",
     "CLICK THE KEYS OR TYPE NUMBERS AND OPERATORS",
@@ -1560,15 +1647,36 @@ static struct Rect StartRect(void)
     return r;
 }
 
-static struct Rect TaskbarAppRect(void)
+/* one dock slot per app, always visible, running or not */
+static struct Rect DockRect(int i)
 {
-    struct Rect r = {START_X + START_W + 12, TASKBAR_Y + 6, 168, 36};
+    struct Rect r = {128 + i * 56, TASKBAR_Y + 5, 50, 38};
     return r;
 }
 
+/* large, obvious window controls: minimise, maximise/restore, close */
 static struct Rect CloseRect(void)
 {
-    struct Rect r = {g_winX + WIN_W - 46, g_winY + 6, 34, 24};
+    struct Rect r = {g_winX + WIN_W - 54, g_winY + 8, 44, 28};
+    return r;
+}
+
+static struct Rect MaximizeRect(void)
+{
+    struct Rect r = {g_winX + WIN_W - 104, g_winY + 8, 44, 28};
+    return r;
+}
+
+static struct Rect MinimizeRect(void)
+{
+    struct Rect r = {g_winX + WIN_W - 154, g_winY + 8, 44, 28};
+    return r;
+}
+
+/* the unmissable way out, labelled in words in the window footer */
+static struct Rect ExitRect(void)
+{
+    struct Rect r = {g_winX + WIN_W - 132, g_winY + WIN_H - 31, 116, 25};
     return r;
 }
 
@@ -1587,20 +1695,21 @@ static struct Rect FrameRect(void)
 
 static struct Rect MenuRect(void)
 {
-    struct Rect r = {MENU_X, MENU_Y, MENU_W, MENU_HEAD + APP_COUNT * MENU_ITEM_H + 8};
+    struct Rect r = {MENU_X, MENU_Y, MENU_W, MENU_H};
     return r;
 }
 
 static struct Rect MenuItemRect(int i)
 {
-    struct Rect r = {MENU_X + 6, MENU_Y + MENU_HEAD + i * MENU_ITEM_H, MENU_W - 12,
-                     MENU_ITEM_H - 4};
+    struct Rect r = {MENU_X + 12 + (i % 3) * (MENU_ITEM_W + 8),
+                     MENU_Y + MENU_HEAD + (i / 3) * (MENU_ITEM_H + 6), MENU_ITEM_W,
+                     MENU_ITEM_H};
     return r;
 }
 
 static struct Rect ShortcutRect(int i)
 {
-    struct Rect r = {SHORTCUT_X, SHORTCUT_Y + i * (SHORTCUT_H + 8), SHORTCUT_W, SHORTCUT_H};
+    struct Rect r = {SHORTCUT_X, SHORTCUT_Y + i * (SHORTCUT_H + 6), SHORTCUT_W, SHORTCUT_H};
     return r;
 }
 
@@ -1615,9 +1724,15 @@ static struct Rect CalcKeyRect(int row, int col)
     struct Rect r;
     int w = (CW - 30) / 4;
     r.x = CX + col * (w + 10);
-    r.y = CY + 64 + row * (40 + 6);
+    r.h = (CH - 88) / 4;
+    if (r.h < 32) {
+        r.h = 32;
+    }
+    if (r.h > 56) {
+        r.h = 56;
+    }
+    r.y = CY + 64 + row * (r.h + 6);
     r.w = w;
-    r.h = 40;
     return r;
 }
 
@@ -1675,6 +1790,12 @@ static void LogUiRects(void)
     int i;
     LogRect("start", -1, StartRect());
     LogRect("close", -1, CloseRect());
+    LogRect("minimize", -1, MinimizeRect());
+    LogRect("maximize", -1, MaximizeRect());
+    LogRect("exit", -1, ExitRect());
+    for (i = 0; i < APP_COUNT; i++) {
+        LogRect("dock", i, DockRect(i));
+    }
     LogRect("title", -1, TitleRect());
     for (i = 0; i < APP_COUNT; i++) {
         LogRect("item", i, MenuItemRect(i));
@@ -1742,11 +1863,11 @@ static void HitTest(int x, int y)
         g_hitKind = HIT_START;
         return;
     }
-    if (g_screen != SCREEN_HOME) {
-        r = TaskbarAppRect();
+    for (i = 0; i < APP_COUNT; i++) {
+        r = DockRect(i);
         if (InRect(&r, x, y)) {
-            g_hitKind = HIT_TASKBAR_APP;
-            g_hitIndex = g_screen - 1;
+            g_hitKind = HIT_DOCK;
+            g_hitIndex = i;
             return;
         }
     }
@@ -1771,6 +1892,21 @@ static void HitTest(int x, int y)
     r = CloseRect();
     if (InRect(&r, x, y)) {
         g_hitKind = HIT_CLOSE;
+        return;
+    }
+    r = MaximizeRect();
+    if (InRect(&r, x, y)) {
+        g_hitKind = HIT_MAXIMIZE;
+        return;
+    }
+    r = MinimizeRect();
+    if (InRect(&r, x, y)) {
+        g_hitKind = HIT_MINIMIZE;
+        return;
+    }
+    r = ExitRect();
+    if (InRect(&r, x, y)) {
+        g_hitKind = HIT_EXIT;
         return;
     }
     r = TitleRect();
@@ -1829,53 +1965,90 @@ static void DrawCross(int x, int y, int s, uint32_t color)
 static void DrawStatusBar(void)
 {
     const char *title = g_screen == SCREEN_HOME ? "DESKTOP" : kAppNames[g_screen - 1];
-    GradientV(0, 0, WIDTH, STATUS_H, C_BG2, C_BG);
-    FillRect(0, STATUS_H - 1, WIDTH, 1, C_EDGE);
-    FillRect(0, STATUS_H - 1, 120, 1, C_ACCENT);
+    char line[64];
+    int running = 0;
+    int i;
+    for (i = 0; i < APP_COUNT; i++) {
+        if (g_running[i]) {
+            running++;
+        }
+    }
+    GradientV(0, 0, WIDTH, STATUS_H, C_GLASS_HI, C_BG);
+    BlendRect(0, 0, WIDTH, STATUS_H, C_GLASS, 120);
+    FillRect(0, STATUS_H - 1, WIDTH, 1, C_EDGE_HI);
+    FillRect(0, STATUS_H - 2, 220, 2, C_ACCENT);
     DrawMark(14, 8, 16, C_ACCENT, C_BG2);
     DrawText("CYBERMODE", 38, 9, 2, 3, C_ACCENT);
-    FillRect(152, 9, 1, 14, C_EDGE);
-    Panel(162, 5, TextWidth(title, 2, 3) + 22, 21, 7, C_PANEL, C_EDGE);
-    FillCircle(174, 15, 3, C_ACCENT);
-    DrawText(title, 184, 9, 2, 3, C_TEXT);
+    Panel(156, 5, TextWidth("V12", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
+    DrawText("V12", 165, 9, 2, 3, C_TEXT);
+    FillRect(214, 9, 1, 14, C_EDGE);
+    Panel(224, 5, TextWidth(title, 2, 3) + 24, 21, 7, C_PANEL, C_EDGE_HI);
+    FillCircle(237, 15, 3, g_screen == SCREEN_HOME ? C_ACCENT : kAppColor[g_screen - 1]);
+    DrawText(title, 248, 9, 2, 3, C_TEXT);
+    /* real system facts in the middle, refreshed quietly by the main loop */
+    if (g_memOk) {
+        snprintf(line, sizeof(line), "RAM FREE %lu MB", g_memFreeKb / 1024);
+        DrawText(line, 420, 9, 2, 1, C_MUTED);
+    }
+    snprintf(line, sizeof(line), "%d RUNNING", running);
+    DrawText(line, 640, 9, 2, 1, running > 0 ? C_ACCENT : C_DIM);
     /* the clock on the right is an overlay: DrawOverlays() paints it */
 }
 
 static void DrawTaskbar(void)
 {
     struct Rect s = StartRect();
-    char line[96];
+    char line[64];
     int hot = (g_hitKind == HIT_START);
     int pressed = hot && g_btnDown;
+    int i;
 
-    GradientV(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_BG, C_BG2);
+    GradientV(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_GLASS, C_BG);
+    BlendRect(0, TASKBAR_Y, WIDTH, TASKBAR_H, C_GLASS_HI, 90);
     FillRect(0, TASKBAR_Y, WIDTH, 1, C_EDGE_HI);
-    {
-        int i;
-        for (i = 0; i < APP_COUNT; i++) {
-            FillRect(i * (WIDTH / APP_COUNT), TASKBAR_Y, WIDTH / APP_COUNT, 2,
-                     kAppColorDark[i]);
-        }
+    for (i = 0; i < APP_COUNT; i++) {
+        FillRect(i * (WIDTH / APP_COUNT), TASKBAR_Y, WIDTH / APP_COUNT, 2,
+                 kAppColorDark[i]);
     }
 
-    FillRoundRect(s.x, s.y, s.w, s.h, 8, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
-    FillRect(s.x + 1, s.y + 1, s.w - 2, 1, hot ? C_ACCENT : C_EDGE);
+    FillRoundRect(s.x, s.y, s.w, s.h, 10, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
+    FillRect(s.x + 1, s.y + 1, s.w - 2, 1, hot ? C_ACCENT : C_EDGE_HI);
     DrawMark(s.x + 10, s.y + 10, 16, hot ? C_TEXT : C_ACCENT, pressed ? C_ACCENT_D : C_TILE);
     DrawText("START", s.x + 34, s.y + 11, 2, 3, hot ? C_TEXT : C_MUTED);
 
-    if (g_screen != SCREEN_HOME) {
-        struct Rect a = TaskbarAppRect();
-        int app = g_screen - 1;
-        int ahot = (g_hitKind == HIT_TASKBAR_APP);
-        FillRoundRect(a.x, a.y, a.w, a.h, 8, C_TILE_HI);
-        FillRect(a.x + 10, a.y + a.h - 3, a.w - 20, 2, kAppColor[app]);
-        DrawAppIconTile(app, a.x + 7, a.y + 5, 26, ahot, ahot && g_btnDown);
-        DrawText(kAppShort[app], a.x + 44, a.y + 11, 2, 3, ahot ? C_TEXT : C_MUTED);
+    /* the dock: all six apps, always. A filled dot means running, a hollow
+     * dot minimised, a pill behind the icon means it is the active window. */
+    for (i = 0; i < APP_COUNT; i++) {
+        struct Rect d = DockRect(i);
+        int dhot = (g_hitKind == HIT_DOCK && g_hitIndex == i);
+        int dpressed = dhot && g_btnDown;
+        int active = (g_screen == i + 1);
+        if (active) {
+            FillRoundRect(d.x, d.y, d.w, d.h, 10, C_TILE_HI);
+            FillRect(d.x + 8, d.y + 1, d.w - 16, 2, kAppColor[i]);
+        } else if (dhot) {
+            FillRoundRect(d.x, d.y, d.w, d.h, 10, C_PANEL_HI);
+        }
+        DrawAppIconTile(i, d.x + 11, d.y + 3 + (dpressed ? 1 : 0), 28, dhot, dpressed);
+        if (g_running[i] && !g_minimized[i]) {
+            FillCircle(d.x + d.w / 2, d.y + d.h - 4, 3, kAppColor[i]);
+        } else if (g_minimized[i]) {
+            RingCircle(d.x + d.w / 2, d.y + d.h - 4, 3, 1, kAppColor[i]);
+        }
+        if (dhot) {
+            int w = TextWidth(kAppNames[i], 2, 2) + 24;
+            int tx = d.x + d.w / 2 - w / 2;
+            if (tx < 4) {
+                tx = 4;
+            }
+            Panel(tx, TASKBAR_Y - 34, w, 26, 8, C_PANEL_HI, kAppColor[i]);
+            DrawTextCentered(kAppNames[i], tx + w / 2, TASKBAR_Y - 27, 2, 2, C_TEXT);
+        }
     }
 
-    snprintf(line, sizeof(line), "%.30s", g_status);
-    DrawText(line, 300, TASKBAR_Y + 12, 2, 3, C_ACCENT_D);
-    DrawTextRight("V11 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
+    snprintf(line, sizeof(line), "%.18s", g_status);
+    DrawText(line, 482, TASKBAR_Y + 17, 2, 2, C_ACCENT_D);
+    DrawTextRight("V12 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
     snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
     DrawTextRight(line, WIDTH - MARGIN, TASKBAR_Y + 26, 2, 3, C_DIM);
 }
@@ -1884,25 +2057,40 @@ static void DrawStartMenu(void)
 {
     struct Rect m = MenuRect();
     int i;
-    char head[32];
-    FillRoundRect(m.x + 4, m.y + 5, m.w, m.h, 12, C_SHADOW);
-    Panel(m.x, m.y, m.w, m.h, 12, C_PANEL, C_EDGE_HI);
-    FillRect(m.x + 12, m.y + 1, m.w - 24, 2, C_ACCENT);
-    FillRect(m.x + 12, m.y + MENU_HEAD - 1, m.w - 24, 1, C_EDGE);
-    DrawText("APPS", m.x + 14, m.y + 9, 2, 3, C_ACCENT);
-    snprintf(head, sizeof(head), "%d INSTALLED", APP_COUNT);
-    DrawTextRight(head, m.x + m.w - 14, m.y + 9, 2, 2, C_DIM);
+    char head[48];
+    int slide = g_anim * 4;
+    m.y += slide;
+    FillRoundRect(m.x + 6, m.y + 8, m.w, m.h, 18, C_SHADOW);
+    GlassPanel(m.x, m.y, m.w, m.h, 18, C_GLASS, 215, C_EDGE_HI);
+    FillRect(m.x + 18, m.y + 2, m.w - 36, 2, C_ACCENT);
+    /* user / system card */
+    FillCircle(m.x + 34, m.y + 34, 20, C_ACCENT_D);
+    RingCircle(m.x + 34, m.y + 34, 20, 2, C_ACCENT);
+    DrawMark(m.x + 22, m.y + 22, 24, C_TEXT, C_ACCENT_D);
+    DrawText("CYBERMODE V12", m.x + 66, m.y + 16, 3, 3, C_TEXT);
+    DrawText("OPENHARMONY 5.0.3 - LITEOS-A", m.x + 66, m.y + 40, 2, 2, C_MUTED);
+    snprintf(head, sizeof(head), "%d APPS", APP_COUNT);
+    Panel(m.x + m.w - 132, m.y + 16, 112, 30, 10, C_PANEL_HI, C_EDGE_HI);
+    DrawTextCentered(head, m.x + m.w - 76, m.y + 24, 2, 2, C_ACCENT);
+    FillRect(m.x + 16, m.y + MENU_HEAD - 8, m.w - 32, 1, C_EDGE);
+    /* app grid */
     for (i = 0; i < APP_COUNT; i++) {
         struct Rect r = MenuItemRect(i);
         int hot = (g_hitKind == HIT_MENU_ITEM && g_hitIndex == i);
         int pressed = hot && g_btnDown;
-        if (hot) {
-            FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_ACCENT_D : C_TILE_HI);
-            FillRect(r.x, r.y + 8, 3, r.h - 16, C_ACCENT);
+        int lift = hot ? 2 : 0;
+        r.y += slide - lift;
+        FillRoundRect(r.x + 3, r.y + 4, r.w, r.h, 14, C_SHADOW);
+        Panel(r.x, r.y, r.w, r.h, 14, hot ? C_PANEL_HI : C_PANEL,
+              hot ? kAppColor[i] : C_EDGE);
+        FillRect(r.x + 14, r.y + 1, r.w - 28, 2, hot ? kAppColor[i] : kAppColorDark[i]);
+        DrawAppIconTile(i, r.x + r.w / 2 - 22, r.y + 8 + (pressed ? 1 : 0), 44, hot, pressed);
+        DrawTextCentered(kAppNames[i], r.x + r.w / 2, r.y + 58, 2, 2, C_TEXT);
+        DrawTextCentered(kAppTags[i], r.x + r.w / 2, r.y + 76, 2, 1, C_DIM);
+        if (g_running[i]) {
+            FillCircle(r.x + r.w - 14, r.y + 14, 4, kAppColor[i]);
+            FillCircle(r.x + r.w - 14, r.y + 14, 2, C_PANEL);
         }
-        DrawAppIconTile(i, r.x + 10, r.y + 4, 32, hot, pressed);
-        DrawText(kAppNames[i], r.x + 54, r.y + 8, 2, 3, C_TEXT);
-        DrawText(kAppTags[i], r.x + 54, r.y + 24, 2, 2, C_MUTED);
     }
 }
 
@@ -1948,12 +2136,21 @@ static void DrawWallpaper(void)
         RingCircle(60, 430, 132, 1, kAppColorDark[5]);
         RingCircle(60, 430, 96, 1, kAppColorDark[1]);
     }
+    /* soft colour glows behind the glass panels */
+    if (ClipSees(560, -120, 420, 320)) {
+        RingCircle(760, 40, 190, 26, C_GLOW);
+        RingCircle(760, 40, 150, 18, kAppColorDark[3]);
+    }
+    if (ClipSees(-140, 220, 380, 300)) {
+        RingCircle(40, 420, 170, 22, kAppColorDark[5]);
+        RingCircle(40, 420, 128, 14, kAppColorDark[1]);
+    }
     FillRect(0, TASKBAR_Y - 2, 240, 1, C_ACCENT_D);
 }
 
 static void DrawHome(void)
 {
-    char line[64];
+    char line[96];
     int i;
     struct tm lt;
     time_t now = RtcNow();
@@ -1962,68 +2159,114 @@ static void DrawHome(void)
         now = time(NULL);
     }
 
-    /* desktop shortcuts down the left edge */
+    /* desktop shortcuts for all six apps down the left edge */
     for (i = 0; i < SHORTCUT_COUNT; i++) {
         struct Rect r = ShortcutRect(i);
         int hot = (g_hitKind == HIT_TILE && g_hitIndex == i);
         int pressed = hot && g_btnDown;
-        FillRoundRect(r.x + 3, r.y + 4, r.w, r.h, 10, C_SHADOW);
-        Panel(r.x, r.y, r.w, r.h, 10, hot ? C_PANEL_HI : C_PANEL,
-              hot ? kAppColor[i] : C_EDGE);
-        FillRect(r.x + 12, r.y + 1, r.w - 24, 1, hot ? kAppColor[i] : C_EDGE_HI);
-        FillRect(r.x + 1, r.y + 12, 3, r.h - 24, hot ? kAppColor[i] : kAppColorDark[i]);
-        DrawText(">", r.x + r.w - 18, r.y + 22, 2, 3, hot ? kAppColor[i] : C_DIM);
-        DrawAppIconTile(i, r.x + 10, r.y + 11, 40, hot, pressed);
-        DrawText(kAppShort[i], r.x + 58, r.y + 16 + (pressed ? 1 : 0), 2, 3,
+        int lift = hot ? 2 : 0;
+        FillRoundRect(r.x + 3, r.y + 5 - lift, r.w, r.h, 12, C_SHADOW);
+        GlassPanel(r.x, r.y - lift, r.w, r.h, 12, hot ? C_GLASS_HI : C_GLASS, 205,
+                   hot ? kAppColor[i] : C_EDGE);
+        FillRect(r.x + 1, r.y - lift + 12, 3, r.h - 24, hot ? kAppColor[i] : kAppColorDark[i]);
+        DrawText(">", r.x + r.w - 18, r.y - lift + 20, 2, 3, hot ? kAppColor[i] : C_DIM);
+        DrawAppIconTile(i, r.x + 10, r.y - lift + 9, 38, hot, pressed);
+        DrawText(kAppShort[i], r.x + 58, r.y - lift + 13 + (pressed ? 1 : 0), 2, 3,
                  hot ? kAppColor[i] : C_TEXT);
-        DrawText(kAppTags[i], r.x + 58, r.y + 36 + (pressed ? 1 : 0), 2, 2, C_DIM);
+        DrawText(kAppTags[i], r.x + 58, r.y - lift + 32 + (pressed ? 1 : 0), 2, 2, C_DIM);
+        if (g_running[i]) {
+            FillCircle(r.x + r.w - 14, r.y - lift + 12, 4, kAppColor[i]);
+        }
     }
 
-    /* quick facts, like desktop widgets; Settings can hide them */
+    /* hero glass panel */
+    {
+        int hx = 236;
+        int hy = 46;
+        int hw = 700;
+        int hh = 108;
+        FillRoundRect(hx + 4, hy + 6, hw, hh, 16, C_SHADOW);
+        GlassPanel(hx, hy, hw, hh, 16, C_GLASS, 190, C_EDGE_HI);
+        FillRect(hx + 18, hy + 2, hw - 36, 2, C_ACCENT);
+        DrawMark(hx + 22, hy + 22, 44, C_ACCENT, C_PANEL);
+        DrawText("CYBERMODE", hx + 82, hy + 18, 4, 4, C_TEXT);
+        Panel(hx + 82 + TextWidth("CYBERMODE", 4, 4) + 14, hy + 20, 62, 26, 8, C_ACCENT_D,
+              C_ACCENT);
+        DrawTextCentered("V12", hx + 82 + TextWidth("CYBERMODE", 4, 4) + 45, hy + 26, 2, 3,
+                         C_TEXT);
+        if (now > 1600000000) {
+            CairoNow(now, &lt, NULL);
+            snprintf(line, sizeof(line), "%s %02d %s %04d - CAIRO", kWday[lt.tm_wday % 7],
+                     lt.tm_mday, kMon[lt.tm_mon % 12], lt.tm_year + 1900);
+            DrawText(line, hx + 84, hy + 58, 2, 3, C_MUTED);
+        }
+        DrawText("WINDOWED DESKTOP - DOCK", hx + 84, hy + 80, 2, 2,
+                 C_DIM);
+        for (i = 0; i < APP_COUNT; i++) {
+            DrawAppIconTile(i, hx + hw - 236 + i * 38, hy + 58, 30, 0, 0);
+        }
+    }
+
+    /* live widgets; Settings can hide them */
     if (g_showCards) {
         static const char *titles[3] = {"SYSTEM", "DISPLAY", "INPUT"};
-        static const char *vals[3][2] = {
-            {"OPENHARMONY 5.0.3", "LITEOS-A CORTEX-A7"},
-            {"960 X 480 X 32", "VIRTIO-GPU FRAMEBUFFER"},
-            {"VIRTIO TABLET + KBD", ""},
-        };
         for (i = 0; i < 3; i++) {
-            int cx = 244 + (i % 2) * 356;
-            int cy = 60 + (i / 2) * 118;
-            int w = 344;
-            FillRoundRect(cx + 3, cy + 4, w, 104, 10, C_SHADOW);
-            Panel(cx, cy, w, 104, 10, C_PANEL, C_EDGE);
-            FillRect(cx + 12, cy + 1, w - 24, 1, C_EDGE_HI);
+            int cx = 236 + i * 238;
+            int cy = 168;
+            int w = 224;
+            int h = 118;
+            FillRoundRect(cx + 3, cy + 5, w, h, 14, C_SHADOW);
+            GlassPanel(cx, cy, w, h, 14, C_GLASS, 200, C_EDGE);
+            FillRect(cx + 14, cy + 2, w - 28, 2, kAppColor[i]);
             FillCircle(cx + w - 20, cy + 22, 5, kAppColor[i]);
             FillCircle(cx + w - 20, cy + 22, 2, C_PANEL);
-            FillRect(cx + 14, cy + 18, 3, 12, C_ACCENT);
-            FillRoundRect(cx + 14, cy + 94, w - 28, 3, 1, C_EDGE);
-            FillRoundRect(cx + 14, cy + 94, (w - 28) * (i + 2) / 4, 3, 1, C_ACCENT_D);
-            DrawText(titles[i], cx + 26, cy + 16, 2, 3, C_ACCENT);
-            DrawText(vals[i][0], cx + 14, cy + 40, 2, 2, C_TEXT);
-            if (i == 2) {
-                snprintf(line, sizeof(line), "EVENTS %06d", g_events);
-                DrawText(line, cx + 14, cy + 60, 2, 2, C_MUTED);
-                DrawText(g_inputFd >= 0 ? "INPUT READY" : "NO INPUT DEVICE", cx + 14, cy + 78, 2,
-                         2, C_DIM);
-            } else {
-                DrawText(vals[i][1], cx + 14, cy + 60, 2, 2, C_MUTED);
-                if (i == 1) {
-                    DrawText("NO COMPOSITOR", cx + 14, cy + 78, 2, 2, C_DIM);
-                } else {
-                    DrawText("SINGLE PROCESS", cx + 14, cy + 78, 2, 2, C_DIM);
+            DrawText(titles[i], cx + 16, cy + 14, 2, 3, kAppColor[i]);
+            if (i == 0) {
+                DrawText("OPENHARMONY 5.0.3", cx + 16, cy + 40, 2, 2, C_TEXT);
+                DrawText("LITEOS-A CORTEX-A7", cx + 16, cy + 60, 2, 2, C_MUTED);
+                if (g_memOk) {
+                    snprintf(line, sizeof(line), "RAM %lu/%lu MB", g_memFreeKb / 1024,
+                             g_memTotalKb / 1024);
+                    DrawText(line, cx + 16, cy + 84, 2, 2, C_ACCENT_D);
                 }
+            } else if (i == 1) {
+                DrawText("960 X 480 X 32", cx + 16, cy + 40, 2, 2, C_TEXT);
+                DrawText("VIRTIO-GPU FB", cx + 16, cy + 60, 2, 2, C_MUTED);
+                DrawText("OFF-SCREEN FRAME", cx + 16, cy + 84, 2, 2, C_ACCENT_D);
+            } else {
+                DrawText("TABLET + KEYBOARD", cx + 16, cy + 40, 2, 2, C_TEXT);
+                snprintf(line, sizeof(line), "EVENTS %06d", g_events);
+                DrawText(line, cx + 16, cy + 60, 2, 2, C_MUTED);
+                DrawText(g_inputFd >= 0 ? "INPUT READY" : "NO INPUT DEVICE", cx + 16, cy + 84,
+                         2, 2, C_ACCENT_D);
             }
         }
     }
 
-    if (now > 1600000000) {
-        CairoNow(now, &lt, NULL);
-        snprintf(line, sizeof(line), "%s %02d %s %04d", kWday[lt.tm_wday % 7], lt.tm_mday,
-                 kMon[lt.tm_mon % 12], lt.tm_year + 1900);
-        DrawText(line, 244, 358, 2, 3, C_MUTED);
+    /* window-controls guide, so exit/minimise/maximise are discoverable */
+    {
+        int gx = 236;
+        int gy = 300;
+        int gw = 592;
+        int gh = 104;
+        FillRoundRect(gx + 3, gy + 5, gw, gh, 14, C_SHADOW);
+        GlassPanel(gx, gy, gw, gh, 14, C_GLASS, 200, C_EDGE);
+        DrawText("WINDOW CONTROLS", gx + 18, gy + 14, 2, 3, C_ACCENT);
+        DrawText("IN EVERY APP, TOP RIGHT AND IN THE FOOTER", gx + 18, gy + 34, 2, 2, C_DIM);
+        /* minimise */
+        Panel(gx + 18, gy + 56, 44, 28, 8, C_TILE, C_EDGE_HI);
+        FillRect(gx + 30, gy + 74, 20, 3, C_TEXT);
+        DrawText("MINIMIZE", gx + 72, gy + 64, 2, 2, C_TEXT);
+        /* maximise */
+        Panel(gx + 196, gy + 56, 44, 28, 8, C_TILE, C_EDGE_HI);
+        Panel(gx + 208, gy + 63, 20, 14, 2, C_TILE, C_TEXT);
+        DrawText("MAXIMIZE", gx + 250, gy + 64, 2, 2, C_TEXT);
+        /* exit */
+        Panel(gx + 374, gy + 56, 44, 28, 8, C_DANGER_D, C_DANGER);
+        DrawCross(gx + 388, gy + 63, 16, C_TEXT);
+        DrawText("EXIT APP", gx + 428, gy + 64, 2, 2, C_TEXT);
     }
-    DrawText("PRESS START, CLICK A SHORTCUT, OR PRESS 1 TO 6", 244, 384, 2, 3, C_DIM);
+    DrawText("START, DOCK, SHORTCUTS OR KEYS 1 TO 6 OPEN APPS", 236, 416, 2, 2, C_DIM);
     {
         struct Rect b = SurpriseBadgeRect();
         int hot = (g_hitKind == HIT_SURPRISE);
@@ -2032,7 +2275,7 @@ static void DrawHome(void)
               hot ? C_ACCENT : C_EDGE_HI);
         DrawMark(b.x + 8, b.y + 7 + (pressed ? 1 : 0), 16, hot ? C_TEXT : C_ACCENT,
                  pressed ? C_ACCENT_D : C_PANEL);
-        DrawText("V11", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
+        DrawText("V12", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
     }
 }
 
@@ -2055,39 +2298,71 @@ static void DrawChip(int x, int y, const char *label, uint32_t color)
 }
 
 /* frame, title bar, close control and hint strip shared by every app window */
-static void DrawWindowChrome(int app)
+static void DrawWindowButton(struct Rect r, int kind, const char *label)
 {
-    struct Rect c = CloseRect();
-    int hot = (g_hitKind == HIT_CLOSE);
+    int hot = (g_hitKind == kind);
     int pressed = hot && g_btnDown;
-    int grab = (g_hitKind == HIT_TITLE);
-
-    FillRoundRect(g_winX + 8, g_winY + 10, WIN_W, WIN_H, 14, C_SHADOW);
-    FillRoundRect(g_winX + 4, g_winY + 5, WIN_W, WIN_H, 14, C_HOLE);
-    Panel(g_winX, g_winY, WIN_W, WIN_H, 14, C_PANEL, C_EDGE_HI);
-
-    FillRoundRect(g_winX + 1, g_winY + 1, WIN_W - 2, TITLE_H, 13,
-                  (grab && g_btnDown) ? C_ACCENT_D : C_TITLE_HI);
-    FillRect(g_winX + 1, g_winY + TITLE_H - 14, WIN_W - 2, 14, C_TITLE);
-    FillRect(g_winX + 12, g_winY + 2, WIN_W - 24, 1, C_EDGE_HI);
-    FillRect(g_winX + 1, g_winY + TITLE_H, WIN_W - 2, 2, kAppColor[app]);
-
-    DrawAppIconTile(app, g_winX + 10, g_winY + 5, 26, grab, grab && g_btnDown);
-    DrawText(kAppNames[app], g_winX + 46, g_winY + 11, 2, 3, C_TEXT);
-    DrawText(kAppTags[app], g_winX + 62 + TextWidth(kAppNames[app], 2, 3), g_winY + 13, 2, 2,
-             C_DIM);
-
-    FillRoundRect(c.x, c.y, c.w, c.h, 6, pressed ? C_DANGER : (hot ? C_DANGER_D : C_TITLE));
-    FillRect(c.x + 1, c.y + 1, c.w - 2, 1, hot ? C_DANGER : C_EDGE);
-    DrawCross(c.x + 11, c.y + 6, 12, hot ? C_TEXT : C_MUTED);
-
-    FillRect(CX, g_winY + WIN_H - 24, CW, 1, C_EDGE);
-    DrawText(kAppHints[app], CX, g_winY + WIN_H - 18, 2, 3, C_DIM);
-    DrawCross(g_winX + WIN_W - 30, g_winY + WIN_H - 18, 8, C_DIM);
-    DrawText("CLOSE", g_winX + WIN_W - 88, g_winY + WIN_H - 18, 2, 2, C_DIM);
+    uint32_t fill = C_TILE;
+    uint32_t edge = C_EDGE_HI;
+    if (kind == HIT_CLOSE || kind == HIT_EXIT) {
+        fill = pressed ? C_DANGER : (hot ? C_DANGER_D : C_TITLE);
+        edge = hot ? C_DANGER : C_EDGE;
+    } else if (hot) {
+        fill = pressed ? C_ACCENT_D : C_TILE_HI;
+        edge = C_ACCENT;
+    }
+    FillRoundRect(r.x, r.y + 2, r.w, r.h, 8, C_SHADOW);
+    Panel(r.x, r.y, r.w, r.h, 8, fill, edge);
+    if (kind == HIT_CLOSE) {
+        DrawCross(r.x + r.w / 2 - 7, r.y + 7, 14, hot ? C_TEXT : C_MUTED);
+    } else if (kind == HIT_MINIMIZE) {
+        FillRect(r.x + 12, r.y + r.h - 9, r.w - 24, 3, hot ? C_TEXT : C_MUTED);
+    } else if (kind == HIT_MAXIMIZE) {
+        if (g_winMax) {
+            Panel(r.x + 15, r.y + 6, 16, 12, 2, fill, hot ? C_TEXT : C_MUTED);
+            Panel(r.x + 11, r.y + 10, 16, 12, 2, fill, hot ? C_TEXT : C_MUTED);
+        } else {
+            Panel(r.x + 13, r.y + 6, 18, 16, 2, fill, hot ? C_TEXT : C_MUTED);
+        }
+    } else if (label != NULL) {
+        DrawTextCentered(label, r.x + r.w / 2, r.y + 6, 2, 2, C_TEXT);
+    }
 }
 
-#define NOTES_WRAP 72
+/* frame, title bar, window controls and hint strip shared by every app */
+static void DrawWindowChrome(int app)
+{
+    int grab = (g_hitKind == HIT_TITLE);
+
+    FillRoundRect(g_winX + 10, g_winY + 14, WIN_W, WIN_H, 18, C_SHADOW);
+    FillRoundRect(g_winX + 5, g_winY + 7, WIN_W, WIN_H, 18, C_HOLE);
+    Panel(g_winX, g_winY, WIN_W, WIN_H, 18, C_PANEL, kAppColor[app]);
+
+    GradientV(g_winX + 1, g_winY + 1, WIN_W - 2, TITLE_H, C_GLASS_HI, C_TITLE);
+    FillRect(g_winX + 18, g_winY + 2, WIN_W - 36, 1, C_EDGE_HI);
+    FillRect(g_winX + 1, g_winY + TITLE_H, WIN_W - 2, 2, kAppColor[app]);
+
+    DrawAppIconTile(app, g_winX + 10, g_winY + 7, 30, grab, grab && g_btnDown);
+    DrawText(kAppNames[app], g_winX + 52, g_winY + 9, 2, 3, C_TEXT);
+    DrawText(kAppTags[app], g_winX + 52, g_winY + 27, 2, 2, C_DIM);
+    if (g_winMax) {
+        DrawText("MAXIMIZED", g_winX + 52 + TextWidth(kAppNames[app], 2, 3) + 18,
+                 g_winY + 9, 2, 2, kAppColor[app]);
+    }
+
+    DrawWindowButton(MinimizeRect(), HIT_MINIMIZE, NULL);
+    DrawWindowButton(MaximizeRect(), HIT_MAXIMIZE, NULL);
+    DrawWindowButton(CloseRect(), HIT_CLOSE, NULL);
+
+    /* recessed content well */
+    Panel(CX - 8, CY - 6, CW + 16, CH + 14, 12, C_BG2, C_EDGE);
+
+    FillRect(CX, g_winY + WIN_H - 38, CW, 1, C_EDGE);
+    DrawText(kAppHints[app], CX, g_winY + WIN_H - 24, 2, 2, C_DIM);
+    DrawWindowButton(ExitRect(), HIT_EXIT, "EXIT APP");
+}
+
+#define NOTES_WRAP 56
 #define NOTES_TOP (CY + 36)
 #define NOTES_STEP 20
 #define NOTES_BOTTOM (CONTENT_BOTTOM - 30)
@@ -2129,6 +2404,7 @@ static void DrawNotesScreen(void)
 
     DrawText("/STORAGE/DATA/NOTES.TXT", CX, CY + 2, 2, 2, C_ACCENT);
     DrawChip(CX + CW - 108, CY - 4, "AUTOSAVE", C_ACCENT_D);
+    FillRect(CX + 42, NOTES_TOP - 4, 1, NOTES_BOTTOM - NOTES_TOP + 8, C_EDGE);
     FillRect(CX, CY + 24, CW, 1, C_EDGE);
 
     /* the caret always sits at the end of the text, so the panel follows the tail
@@ -2149,7 +2425,10 @@ static void DrawNotesScreen(void)
         if (emit) {
             line[n] = '\0';
             if (lineNo >= skip) {
-                DrawText(line, CX + 4, y, 2, 2, C_TEXT);
+                char num[8];
+                snprintf(num, sizeof(num), "%d", lineNo + 1);
+                DrawTextRight(num, CX + 34, y, 2, 2, C_DIM);
+                DrawText(line, CX + 52, y, 2, 2, C_TEXT);
                 y += NOTES_STEP;
             }
             lineNo++;
@@ -2167,14 +2446,14 @@ static void DrawNotesScreen(void)
         line[n] = '\0';
         if (lineNo >= skip) {
             if (n > 0) {
-                DrawText(line, CX + 4, y, 2, 2, C_TEXT);
+                DrawText(line, CX + 52, y, 2, 2, C_TEXT);
             }
-            FillRect(CX + 4 + TextWidth(line, 2, 2) + 3, y, 2, 14, C_ACCENT);
+            FillRect(CX + 52 + TextWidth(line, 2, 2) + 3, y, 2, 14, C_ACCENT);
         }
     }
 
     if (g_notesLen == 0) {
-        DrawText("START TYPING TO WRITE A NOTE", CX + 4, NOTES_TOP, 2, 3, C_MUTED);
+        DrawText("START TYPING TO WRITE A NOTE", CX + 52, NOTES_TOP, 2, 3, C_MUTED);
     }
     if (skip > 0) {
         snprintf(foot, sizeof(foot), "LAST %d OF %d LINES", visible, total);
@@ -2394,8 +2673,14 @@ static void DrawClockScreen(void)
     struct tm gt;
     int off = 0;
     int cx = CX + 190;
-    int cy = CY + 122;
-    int r = 78;
+    int cy = CY + CH / 2;
+    int r = CH / 2 - 34;
+    if (r > 96) {
+        r = 96;
+    }
+    if (r < 56) {
+        r = 56;
+    }
 
     if (utc == 0) {
         utc = time(NULL);
@@ -2494,7 +2779,7 @@ static void DrawSystemScreen(void)
 
     Panel(CX, CY, CW, CH, 12, C_PANEL_HI, C_EDGE);
     for (i = 0; i < 9; i++) {
-        int y = CY + 10 + i * 24;
+        int y = CY + 10 + i * ((CH - 24) / 9);
         DrawText(labels[i], CX + 16, y, 2, 2, C_MUTED);
         DrawText(values[i], CX + 220, y, 2, 2, i == 0 ? C_ACCENT : C_TEXT);
         if (i < 8) {
@@ -2503,10 +2788,10 @@ static void DrawSystemScreen(void)
     }
     FillRect(split, CY + 12, 1, CH - 24, C_EDGE);
     DrawAppIcon(4, split + 56, CY + 18, 64, C_ACCENT_D, C_PANEL_HI);
-    DrawTextCentered("CYBERMODE V11", split + 96, CY + 92, 2, 3, C_TEXT);
-    snprintf(up, sizeof(up), "%d APPS - NO COMPOSITOR", APP_COUNT);
+    DrawTextCentered("CYBERMODE V12", split + 96, CY + 92, 2, 3, C_TEXT);
+    snprintf(up, sizeof(up), "%d APPS INSTALLED", APP_COUNT);
     DrawTextCentered(up, split + 96, CY + 114, 2, 2, C_MUTED);
-    DrawTextCentered("BUILT BY GITHUB ACTIONS", split + 96, CY + 134, 2, 2, C_DIM);
+    DrawTextCentered("GITHUB ACTIONS BUILD", split + 96, CY + 134, 2, 2, C_DIM);
     DrawTextCentered("QEMU VERIFIED BUILD", split + 96, CY + 154, 2, 2, C_DIM);
     DrawTextCentered("DIRECT FRAMEBUFFER", split + 96, CY + CH - 26, 2, 2, C_DIM);
 }
@@ -2561,12 +2846,12 @@ static void DrawSettingsScreen(void)
     DrawTextCentered(accentOpts[g_accentSel], CX + CW - 74, y + 20, 2, 3, C_BG);
 
     /* what this build is, so the page is not just switches */
-    snprintf(line, sizeof(line), "BUILD V11 - %d APPS - NO COMPOSITOR - INPUT %.14s", APP_COUNT,
+    snprintf(line, sizeof(line), "BUILD V12 - %d APPS - NO COMPOSITOR - INPUT %.14s", APP_COUNT,
              g_inputFd >= 0 ? g_inputName : "NONE");
     DrawText(line, CX + 16, y + 54, 2, 2, C_DIM);
 }
 
-/* Hidden behind the V11 badge: a static celebration card. It is drawn from
+/* Hidden behind the V12 badge: a static celebration card. It is drawn from
  * the same primitives as the rest of the desktop, so it needs no assets and
  * repaints only when opened or closed. */
 static void DrawSurprise(void)
@@ -2588,7 +2873,7 @@ static void DrawSurprise(void)
     RingCircle(x + w / 2, y + 74, 25, 1, C_ACCENT_D);
     DrawMark(x + w / 2 - 16, y + 58, 32, C_ACCENT, C_PANEL);
     DrawTextCentered("SURPRISE!", x + w / 2, y + 118, 4, 4, C_TEXT);
-    DrawTextCentered("CYBERMODE V11 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
+    DrawTextCentered("CYBERMODE V12 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
     DrawTextCentered("BUILT WHILE YOU WERE AWAY", x + w / 2, y + 172, 2, 2, C_MUTED);
     for (i = 0; i < APP_COUNT; i++) {
         DrawAppIconTile(i, x + 104 + i * 34, y + 194, 26, 0, 0);
@@ -2602,6 +2887,10 @@ static void DrawScene(void)
     if (g_screen == SCREEN_HOME) {
         DrawHome();
     } else {
+        int savedY = g_winY;
+        if (g_anim > 0) {
+            g_winY += g_anim * 3;
+        }
         DrawWindowChrome(g_screen - 1);
         switch (g_screen) {
             case SCREEN_NOTES: DrawNotesScreen(); break;
@@ -2612,6 +2901,7 @@ static void DrawScene(void)
             case SCREEN_SETTINGS: DrawSettingsScreen(); break;
             default: break;
         }
+        g_winY = savedY;
     }
     DrawTaskbar();
     if (g_menuOpen) {
@@ -2877,8 +3167,13 @@ static struct Rect HitRect(int kind, int index)
             if (index >= 0 && index < SETTING_COUNT) r = SettingButtonRect(index);
             break;
         case HIT_START: r = StartRect(); break;
-        case HIT_TASKBAR_APP: r = TaskbarAppRect(); break;
         case HIT_CLOSE: r = CloseRect(); break;
+        case HIT_MINIMIZE: r = MinimizeRect(); break;
+        case HIT_MAXIMIZE: r = MaximizeRect(); break;
+        case HIT_EXIT: r = ExitRect(); break;
+        case HIT_DOCK:
+            if (index >= 0 && index < APP_COUNT) r = DockRect(index);
+            break;
         case HIT_TITLE: r = TitleRect(); break;
         case HIT_LIST: r = ListButtonRect(); break;
         case HIT_SURPRISE: r = SurpriseBadgeRect(); break;
@@ -2903,11 +3198,44 @@ static void MarkHitDirty(int kind, int index)
 
 /* ---------- app navigation ---------- */
 
-static void OpenApp(int app)
+static void SaveGeometry(int app)
 {
     if (app < 0 || app >= APP_COUNT) {
         return;
     }
+    g_appX[app] = g_winX;
+    g_appY[app] = g_winY;
+    g_appW[app] = g_winW;
+    g_appH[app] = g_winH;
+    g_appMax[app] = g_winMax;
+}
+
+static void LoadGeometry(int app)
+{
+    g_winX = g_appX[app];
+    g_winY = g_appY[app];
+    g_winW = g_appW[app];
+    g_winH = g_appH[app];
+    g_winMax = g_appMax[app];
+}
+
+static void OpenApp(int app)
+{
+    int wasMinimized;
+    if (app < 0 || app >= APP_COUNT) {
+        return;
+    }
+    if (g_screen == app + 1) {
+        return;
+    }
+    /* switching away keeps the previous app running in the dock */
+    if (g_screen != SCREEN_HOME) {
+        int prev = g_screen - 1;
+        SaveGeometry(prev);
+        g_running[prev] = 1;
+        g_minimized[prev] = 1;
+    }
+    wasMinimized = g_minimized[app];
     g_menuOpen = 0;
     g_surpriseOpen = 0;
     if (app == 4) {
@@ -2919,14 +3247,20 @@ static void OpenApp(int app)
         LoadFiles();
         printf("cybermode: files notes bytes %lu\n", (unsigned long)g_notesLen);
     }
+    g_running[app] = 1;
+    g_minimized[app] = 0;
+    LoadGeometry(app);
     g_selected = app;
     g_screen = app + 1;
-    g_winX = WIN_HOME_X;
-    g_winY = WIN_HOME_Y;
     g_dragActive = 0;
-    snprintf(g_status, sizeof(g_status), "OPENED %s", kAppNames[app]);
+    g_anim = 8;
+    snprintf(g_status, sizeof(g_status), "%s %s", wasMinimized ? "RESTORED" : "OPENED",
+             kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: open %s\n", kAppNames[app]);
+    if (wasMinimized) {
+        printf("cybermode: restore %s\n", kAppNames[app]);
+    }
     printf("cybermode: window %s at %d %d\n", kAppNames[app], g_winX, g_winY);
     LogUiRects();
 }
@@ -2935,7 +3269,7 @@ static void OpenApp(int app)
 
 static void StartDrag(int x, int y)
 {
-    if (g_screen == SCREEN_HOME) {
+    if (g_screen == SCREEN_HOME || g_winMax) {
         return;
     }
     g_dragActive = 1;
@@ -2959,14 +3293,14 @@ static void DragUpdate(void)
     if (nx < 0) {
         nx = 0;
     }
-    if (nx > WIDTH - WIN_W) {
-        nx = WIDTH - WIN_W;
+    if (nx > WIDTH - g_winW) {
+        nx = WIDTH - g_winW;
     }
     if (ny < STATUS_H) {
         ny = STATUS_H;
     }
-    if (ny > TASKBAR_Y - WIN_H) {
-        ny = TASKBAR_Y - WIN_H;
+    if (ny > TASKBAR_Y - g_winH) {
+        ny = TASKBAR_Y - g_winH;
     }
     if (nx == g_winX && ny == g_winY) {
         return;
@@ -2991,23 +3325,94 @@ static void EndDrag(void)
 static void CloseWindow(void)
 {
     int app = g_screen - 1;
+    if (app < 0 || app >= APP_COUNT) {
+        g_screen = SCREEN_HOME;
+        g_fullDirty = 1;
+        return;
+    }
+    g_running[app] = 0;
+    g_minimized[app] = 0;
+    g_appX[app] = WIN_HOME_X;
+    g_appY[app] = WIN_HOME_Y;
+    g_appW[app] = WIN_NORMAL_W;
+    g_appH[app] = WIN_NORMAL_H;
+    g_appMax[app] = 0;
     g_screen = SCREEN_HOME;
     g_selected = -1;
+    g_anim = 0;
     snprintf(g_status, sizeof(g_status), "CLOSED %s", kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: close %s\n", kAppNames[app]);
 }
 
+static void MinimizeWindow(void)
+{
+    int app = g_screen - 1;
+    if (app < 0 || app >= APP_COUNT) {
+        return;
+    }
+    SaveGeometry(app);
+    g_running[app] = 1;
+    g_minimized[app] = 1;
+    g_screen = SCREEN_HOME;
+    g_selected = -1;
+    g_anim = 0;
+    snprintf(g_status, sizeof(g_status), "MINIMIZED %s", kAppNames[app]);
+    g_fullDirty = 1;
+    printf("cybermode: minimize %s\n", kAppNames[app]);
+}
+
+static void ToggleMaximize(void)
+{
+    int app = g_screen - 1;
+    if (app < 0 || app >= APP_COUNT) {
+        return;
+    }
+    if (g_winMax) {
+        g_winMax = 0;
+        g_winX = g_appX[app];
+        g_winY = g_appY[app];
+        g_winW = g_appW[app];
+        g_winH = g_appH[app];
+        if (g_winW >= 936) {
+            g_winX = WIN_HOME_X;
+            g_winY = WIN_HOME_Y;
+            g_winW = WIN_NORMAL_W;
+            g_winH = WIN_NORMAL_H;
+        }
+        snprintf(g_status, sizeof(g_status), "RESTORED %s", kAppNames[app]);
+        printf("cybermode: unmaximize %s\n", kAppNames[app]);
+    } else {
+        SaveGeometry(app);
+        g_winMax = 1;
+        g_winX = 12;
+        g_winY = STATUS_H + 8;
+        g_winW = WIDTH - 24;
+        g_winH = TASKBAR_Y - STATUS_H - 16;
+        snprintf(g_status, sizeof(g_status), "MAXIMIZED %s", kAppNames[app]);
+        printf("cybermode: maximize %s\n", kAppNames[app]);
+    }
+    g_appMax[app] = g_winMax;
+    g_anim = 4;
+    g_fullDirty = 1;
+    printf("cybermode: window %s at %d %d\n", kAppNames[app], g_winX, g_winY);
+    LogUiRects();
+}
+
 static void ToggleStartMenu(void)
 {
     g_menuOpen = g_menuOpen ? 0 : 1;
+    g_anim = g_menuOpen ? 6 : 0;
     g_fullDirty = 1;
     printf("cybermode: start menu %s\n", g_menuOpen ? "open" : "closed");
 }
 
 static void GoHome(void)
 {
-    g_screen = SCREEN_HOME;
+    if (g_screen != SCREEN_HOME) {
+        MinimizeWindow();
+        return;
+    }
     snprintf(g_status, sizeof(g_status), "BACK TO DESKTOP");
     g_fullDirty = 1;
     printf("cybermode: back to desktop\n");
@@ -3026,7 +3431,7 @@ static void HandleClick(int x, int y)
     HitTest(x, y);
     kind = g_hitKind;
     index = g_hitIndex;
-    if (g_menuOpen && kind != HIT_MENU_ITEM && kind != HIT_START) {
+    if (g_menuOpen && kind != HIT_MENU_ITEM && kind != HIT_START && kind != HIT_DOCK) {
         g_menuOpen = 0;
         g_fullDirty = 1;
         printf("cybermode: start menu closed\n");
@@ -3034,8 +3439,14 @@ static void HandleClick(int x, int y)
     }
     switch (kind) {
         case HIT_TILE:
-        case HIT_TASKBAR_APP:
             OpenApp(index);
+            break;
+        case HIT_DOCK:
+            if (g_screen == index + 1) {
+                MinimizeWindow();
+            } else {
+                OpenApp(index);
+            }
             break;
         case HIT_START:
             ToggleStartMenu();
@@ -3051,7 +3462,14 @@ static void HandleClick(int x, int y)
             printf("cybermode: start menu picks %s\n", kAppNames[index]);
             break;
         case HIT_CLOSE:
+        case HIT_EXIT:
             CloseWindow();
+            break;
+        case HIT_MINIMIZE:
+            MinimizeWindow();
+            break;
+        case HIT_MAXIMIZE:
+            ToggleMaximize();
             break;
         case HIT_TITLE:
             StartDrag(x, y);
@@ -3092,6 +3510,14 @@ static void HandleClick(int x, int y)
 
 static void HandleKey(int code)
 {
+    if (code == 59 && g_screen != SCREEN_HOME) {
+        MinimizeWindow();
+        return;
+    }
+    if (code == 60 && g_screen != SCREEN_HOME) {
+        ToggleMaximize();
+        return;
+    }
     if (code >= 2 && code < 2 + APP_COUNT && g_screen == SCREEN_HOME) {
         int app = code - 2;
         OpenApp(app);
@@ -3356,6 +3782,17 @@ int main(void)
             if (strcmp(sec, lastSec) != 0) {
                 snprintf(lastSec, sizeof(lastSec), "%s", sec);
                 MarkDirtyRect(ClockDigitalRect());
+            }
+        }
+        if (g_anim > 0) {
+            g_anim--;
+            g_fullDirty = 1;
+        }
+        if (tick > 0 && tick % 250 == 0) {
+            SysInfoRefreshInner(0);
+            MarkDirty(0, 0, WIDTH, STATUS_H);
+            if (g_screen == SCREEN_HOME) {
+                g_fullDirty = 1;
             }
         }
         RenderFrame();

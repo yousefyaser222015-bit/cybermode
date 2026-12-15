@@ -1,3 +1,19 @@
+# Cybermode Lite Desktop V12 — OpenHarmony ARM QEMU
+
+This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
+
+## What changed in V12
+
+**A real window manager.** Every window now has three large controls — minimise, maximise/restore and close — plus a labelled red **EXIT APP** button in the footer. Minimised apps stay running in the dock with a hollow indicator; clicking them restores the window with its content, position and size intact. Maximised windows fill the desktop between the status bar and the dock and restore to their previous geometry. Switching apps keeps the previous app running. F1 minimises, F2 maximises, ESC closes.
+
+**A dock and a launcher grid.** The taskbar is now a glass dock with one slot per app, running/minimised/active indicators and hover labels. START opens a glass panel with a user/system card and a 3x2 grid of large app tiles. All six apps also have desktop shortcut cards.
+
+**Glass desktop.** Gradient wallpaper with colour glows, translucent glass panels (alpha-blended in the off-screen frame), a hero panel, live system/display/input widgets, a window-controls guide on the desktop, and a status bar showing free RAM from `/proc/meminfo` and the running-app count. Window opening and the launcher slide in with a short off-screen-composed transition; hover/press damage tracking from V11 is unchanged, so the display still does not flicker and idle frames still repaint nothing.
+
+**Colour fix.** The gradient and blend helpers extracted red and blue from the wrong bytes of `0x00RRGGBB`, so every gradient and glass panel rendered brown instead of blue. V12 extracts channels correctly.
+
+**App polish.** Notes gained line numbers and a margin rule with wrapping that fits the window; calculator keys size to the window height; the Clock face centres and grows in a maximised window; System rows spread over taller windows. No browser was added. The QEMU test now captures twenty-three screenshots and proves minimise, dock restore, maximise, size restore and EXIT APP with the pointer alone, on a copy of the disk image so the shipped image stays clean.
+
 # Cybermode Lite Desktop V11 — OpenHarmony ARM QEMU
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.

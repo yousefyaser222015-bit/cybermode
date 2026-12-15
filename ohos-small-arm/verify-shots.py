@@ -24,6 +24,10 @@ EXPECTED = (
     "17-settings-changed.png",
     "18-desktop-amber.png",
     "19-reboot-desktop.png",
+    "20-notes-dock.png",
+    "21-minimized.png",
+    "22-maximized.png",
+    "23-after-exit.png",
 )
 
 # Frames that legitimately look like the desktop: they are the proof that a window
@@ -33,6 +37,8 @@ DESKTOP_LIKE = {
     "07-desktop-closed.png",
     "18-desktop-amber.png",
     "19-reboot-desktop.png",
+    "21-minimized.png",
+    "23-after-exit.png",
 }
 
 
