@@ -82,6 +82,14 @@ static uint32_t C_ACCENT_D = C_ACCENT_CYAN_D;
 #define C_DANGER 0x00D9564Au
 #define C_DANGER_D 0x007A2A24u
 
+/* V11: one identity colour per app, used for its icon tile everywhere the app
+ * appears (desktop, launcher, taskbar, title bar). Drawn from primitives only,
+ * so the desktop still carries no image assets. */
+static const uint32_t kAppColor[6] = {0x0019D2C8u, 0x00E8A33Du, 0x0054D96Bu,
+                                      0x008B7CF6u, 0x004DA3FFu, 0x00F06BA8u};
+static const uint32_t kAppColorDark[6] = {0x000B3D42u, 0x004A3412u, 0x0017401Fu,
+                                          0x002B2450u, 0x0016324Fu, 0x00472036u};
+
 struct Rect {
     int x;
     int y;
@@ -741,6 +749,21 @@ static void IconBack(int x, int y, int s, uint32_t ink)
     ThickLine(cx - U(14, s), cy, cx + U(14, s), cy + U(26, s), U(9, s), ink);
 }
 
+/* sliders: three tracks with a knob each, the settings glyph */
+static void IconSettings(int x, int y, int s, uint32_t ink, uint32_t hole)
+{
+    static const int knob[3] = {62, 34, 52};
+    int i;
+    for (i = 0; i < 3; i++) {
+        int cy = y + U(24 + i * 26, s);
+        int kx = x + U(knob[i], s);
+        int r = U(11, s);
+        FillRoundRect(x + U(12, s), cy - U(4, s), U(76, s), U(8, s), U(4, s), ink);
+        FillCircle(kx, cy, r > 2 ? r : 2, ink);
+        FillCircle(kx, cy, r > 5 ? r - U(5, s) : 1, hole);
+    }
+}
+
 static void DrawAppIcon(int app, int x, int y, int s, uint32_t ink, uint32_t hole)
 {
     switch (app) {
@@ -749,8 +772,36 @@ static void DrawAppIcon(int app, int x, int y, int s, uint32_t ink, uint32_t hol
         case 2: IconFiles(x, y, s, ink, hole); break;
         case 3: IconClock(x, y, s, ink, hole); break;
         case 4: IconSystem(x, y, s, ink, hole); break;
+        case 5: IconSettings(x, y, s, ink, hole); break;
         default: break;
     }
+}
+
+/* The app icon on its own coloured tile: the same badge on the desktop, in the
+ * launcher, on the taskbar chip and in the window title bar, so an app keeps one
+ * identity wherever it is. `hot` is hover, `pressed` the button held down. */
+static void DrawAppIconTile(int app, int x, int y, int s, int hot, int pressed)
+{
+    uint32_t color;
+    uint32_t dark;
+    int inset;
+    int off = pressed ? 1 : 0;
+    if (app < 0 || app > 5) {
+        return;
+    }
+    color = kAppColor[app];
+    dark = kAppColorDark[app];
+    inset = s / 7;
+    if (inset < 3) {
+        inset = 3;
+    }
+    if (s >= 32 && !pressed) {
+        FillRoundRect(x + 2, y + 3, s, s, s / 4, C_SHADOW);
+    }
+    Panel(x + off, y + off, s, s, s / 4, dark, hot ? C_TEXT : color);
+    FillRect(x + off + s / 4, y + off + 2, s - s / 2, 1, hot ? C_TEXT : color);
+    DrawAppIcon(app, x + off + inset, y + off + inset, s - 2 * inset,
+                hot ? C_TEXT : color, dark);
 }
 
 static void DrawMark(int x, int y, int s, uint32_t ink, uint32_t hole)
@@ -1769,7 +1820,9 @@ static void DrawStatusBar(void)
     DrawMark(14, 8, 16, C_ACCENT, C_BG2);
     DrawText("CYBERMODE", 38, 9, 2, 3, C_ACCENT);
     FillRect(152, 9, 1, 14, C_EDGE);
-    DrawText(title, 166, 9, 2, 3, C_MUTED);
+    Panel(162, 5, TextWidth(title, 2, 3) + 22, 21, 7, C_PANEL, C_EDGE);
+    FillCircle(174, 15, 3, C_ACCENT);
+    DrawText(title, 184, 9, 2, 3, C_TEXT);
     /* the clock on the right is an overlay: DrawOverlays() paints it */
 }
 
@@ -1793,14 +1846,14 @@ static void DrawTaskbar(void)
         int app = g_screen - 1;
         int ahot = (g_hitKind == HIT_TASKBAR_APP);
         FillRoundRect(a.x, a.y, a.w, a.h, 8, C_TILE_HI);
-        FillRect(a.x + 10, a.y + a.h - 3, a.w - 20, 2, C_ACCENT);
-        DrawAppIcon(app, a.x + 10, a.y + 6, 24, C_ACCENT, C_TILE_HI);
+        FillRect(a.x + 10, a.y + a.h - 3, a.w - 20, 2, kAppColor[app]);
+        DrawAppIconTile(app, a.x + 7, a.y + 5, 26, ahot, ahot && g_btnDown);
         DrawText(kAppShort[app], a.x + 44, a.y + 11, 2, 3, ahot ? C_TEXT : C_MUTED);
     }
 
     snprintf(line, sizeof(line), "%.30s", g_status);
     DrawText(line, 300, TASKBAR_Y + 12, 2, 3, C_ACCENT_D);
-    DrawTextRight("V10 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
+    DrawTextRight("V11 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
     snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
     DrawTextRight(line, WIDTH - MARGIN, TASKBAR_Y + 26, 2, 3, C_DIM);
 }
@@ -1824,11 +1877,46 @@ static void DrawStartMenu(void)
             FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_ACCENT_D : C_TILE_HI);
             FillRect(r.x, r.y + 8, 3, r.h - 16, C_ACCENT);
         }
-        DrawAppIcon(i, r.x + 12, r.y + 10, 24, hot ? C_TEXT : C_ACCENT,
-                    hot ? C_TILE_HI : C_PANEL);
-        DrawText(kAppNames[i], r.x + 48, r.y + 8, 2, 3, C_TEXT);
-        DrawText(kAppTags[i], r.x + 48, r.y + 24, 2, 2, C_MUTED);
+        DrawAppIconTile(i, r.x + 10, r.y + 4, 32, hot, pressed);
+        DrawText(kAppNames[i], r.x + 54, r.y + 8, 2, 3, C_TEXT);
+        DrawText(kAppTags[i], r.x + 54, r.y + 24, 2, 2, C_MUTED);
     }
+}
+
+/* Static wallpaper: gradient, two ring clusters and a dot grid. It is a pure
+ * function of position, so a clipped partial repaint reproduces exactly the
+ * pixels it overwrites, and nothing here moves or repaints while idle. The
+ * decoration is skipped when the clip rectangle cannot see it, which keeps a
+ * pointer-sized repaint cheap under TCG. */
+static int ClipSees(int x, int y, int w, int h)
+{
+    return x < g_clipX + g_clipW && g_clipX < x + w && y < g_clipY + g_clipH &&
+           g_clipY < y + h;
+}
+
+static void DrawWallpaper(void)
+{
+    int gx;
+    int gy;
+    GradientV(0, 0, WIDTH, HEIGHT, C_BG2, C_BG);
+    if (ClipSees(730, -40, 280, 240)) {
+        RingCircle(892, 66, 118, 1, C_EDGE);
+        RingCircle(892, 66, 84, 1, C_PANEL_HI);
+        RingCircle(892, 66, 50, 2, C_EDGE);
+        FillCircle(892, 66, 3, C_ACCENT_D);
+    }
+    if (ClipSees(-60, 300, 260, 220)) {
+        RingCircle(44, 448, 104, 1, C_EDGE);
+        RingCircle(44, 448, 68, 1, C_PANEL_HI);
+    }
+    if (ClipSees(736, 236, 224, 196)) {
+        for (gy = 248; gy <= 408; gy += 32) {
+            for (gx = 752; gx <= 928; gx += 32) {
+                FillCircle(gx, gy, 1, C_DIM);
+            }
+        }
+    }
+    FillRect(0, TASKBAR_Y - 2, 240, 1, C_ACCENT_D);
 }
 
 static void DrawHome(void)
@@ -1847,14 +1935,15 @@ static void DrawHome(void)
         struct Rect r = ShortcutRect(i);
         int hot = (g_hitKind == HIT_TILE && g_hitIndex == i);
         int pressed = hot && g_btnDown;
+        Panel(r.x, r.y, r.w, r.h, 10, hot ? C_PANEL_HI : C_PANEL,
+              hot ? kAppColor[i] : C_EDGE);
         if (hot) {
-            FillRoundRect(r.x, r.y, r.w, r.h, 8, pressed ? C_TILE_HI : C_PANEL_HI);
-            FillRect(r.x, r.y + 10, 3, r.h - 20, C_ACCENT);
+            FillRect(r.x + 1, r.y + 12, 3, r.h - 24, kAppColor[i]);
         }
-        DrawAppIcon(i, r.x + 10, r.y + 13, 36, hot ? C_TEXT : C_MUTED,
-                    hot ? C_PANEL_HI : C_BG2);
-        DrawText(kAppShort[i], r.x + 58, r.y + 16, 2, 3, hot ? C_ACCENT : C_TEXT);
-        DrawText(kAppTags[i], r.x + 58, r.y + 36, 2, 2, C_DIM);
+        DrawAppIconTile(i, r.x + 10, r.y + 11, 40, hot, pressed);
+        DrawText(kAppShort[i], r.x + 58, r.y + 16 + (pressed ? 1 : 0), 2, 3,
+                 hot ? kAppColor[i] : C_TEXT);
+        DrawText(kAppTags[i], r.x + 58, r.y + 36 + (pressed ? 1 : 0), 2, 2, C_DIM);
     }
 
     /* quick facts, like desktop widgets; Settings can hide them */
@@ -1871,6 +1960,8 @@ static void DrawHome(void)
             int w = 344;
             Panel(cx, cy, w, 104, 10, C_PANEL, C_EDGE);
             FillRect(cx + 14, cy + 18, 3, 12, C_ACCENT);
+            FillRoundRect(cx + 14, cy + 94, w - 28, 3, 1, C_EDGE);
+            FillRoundRect(cx + 14, cy + 94, (w - 28) * (i + 2) / 4, 3, 1, C_ACCENT_D);
             DrawText(titles[i], cx + 26, cy + 16, 2, 3, C_ACCENT);
             DrawText(vals[i][0], cx + 14, cy + 40, 2, 2, C_TEXT);
             if (i == 2) {
@@ -1896,6 +1987,9 @@ static void DrawHome(void)
         DrawText(line, 244, 358, 2, 3, C_MUTED);
     }
     DrawText("PRESS START, CLICK A SHORTCUT, OR PRESS 1 TO 6", 244, 384, 2, 3, C_DIM);
+    Panel(852, 374, 84, 30, 8, C_PANEL, C_EDGE_HI);
+    DrawMark(860, 381, 16, C_ACCENT, C_PANEL);
+    DrawText("V11", 882, 382, 2, 3, C_TEXT);
 }
 
 static struct Rect ClockSecondsRect(void)
@@ -1931,9 +2025,9 @@ static void DrawWindowChrome(int app)
                   (grab && g_btnDown) ? C_ACCENT_D : C_TITLE_HI);
     FillRect(g_winX + 1, g_winY + TITLE_H - 14, WIN_W - 2, 14, C_TITLE);
     FillRect(g_winX + 12, g_winY + 2, WIN_W - 24, 1, C_EDGE_HI);
-    FillRect(g_winX + 1, g_winY + TITLE_H, WIN_W - 2, 1, C_ACCENT_D);
+    FillRect(g_winX + 1, g_winY + TITLE_H, WIN_W - 2, 2, kAppColor[app]);
 
-    DrawAppIcon(app, g_winX + 14, g_winY + 9, 20, C_ACCENT, C_TITLE);
+    DrawAppIconTile(app, g_winX + 10, g_winY + 5, 26, grab, grab && g_btnDown);
     DrawText(kAppNames[app], g_winX + 46, g_winY + 11, 2, 3, C_TEXT);
     DrawText(kAppTags[app], g_winX + 62 + TextWidth(kAppNames[app], 2, 3), g_winY + 13, 2, 2,
              C_DIM);
@@ -2364,7 +2458,7 @@ static void DrawSystemScreen(void)
     }
     FillRect(split, CY + 12, 1, CH - 24, C_EDGE);
     DrawAppIcon(4, split + 56, CY + 18, 64, C_ACCENT_D, C_PANEL_HI);
-    DrawTextCentered("CYBERMODE V10", split + 96, CY + 92, 2, 3, C_TEXT);
+    DrawTextCentered("CYBERMODE V11", split + 96, CY + 92, 2, 3, C_TEXT);
     snprintf(up, sizeof(up), "%d APPS - NO COMPOSITOR", APP_COUNT);
     DrawTextCentered(up, split + 96, CY + 114, 2, 2, C_MUTED);
     DrawTextCentered("BUILT BY GITHUB ACTIONS", split + 96, CY + 134, 2, 2, C_DIM);
@@ -2422,14 +2516,14 @@ static void DrawSettingsScreen(void)
     DrawTextCentered(accentOpts[g_accentSel], CX + CW - 74, y + 20, 2, 3, C_BG);
 
     /* what this build is, so the page is not just switches */
-    snprintf(line, sizeof(line), "BUILD V10 - %d APPS - NO COMPOSITOR - INPUT %.14s", APP_COUNT,
+    snprintf(line, sizeof(line), "BUILD V11 - %d APPS - NO COMPOSITOR - INPUT %.14s", APP_COUNT,
              g_inputFd >= 0 ? g_inputName : "NONE");
     DrawText(line, CX + 16, y + 54, 2, 2, C_DIM);
 }
 
 static void DrawScene(void)
 {
-    GradientV(0, 0, WIDTH, HEIGHT, C_BG2, C_BG);
+    DrawWallpaper();
     if (g_screen == SCREEN_HOME) {
         DrawHome();
     } else {
@@ -2540,7 +2634,7 @@ static void DrawOverlays(void)
 
 /* ---------- damage tracking and publishing ---------- */
 
-#define MAX_DIRTY 4
+#define MAX_DIRTY 8
 
 static struct Rect g_dirty[MAX_DIRTY];
 static int g_dirtyCount = 0;
@@ -2568,11 +2662,38 @@ static void MarkDirtyRect(struct Rect r)
     if (r.y + r.h > HEIGHT) {
         r.h = HEIGHT - r.y;
     }
-    for (i = 0; i < g_dirtyCount; i++) {
-        struct Rect *d = &g_dirty[i];
-        if (r.x >= d->x && r.y >= d->y && r.x + r.w <= d->x + d->w &&
-            r.y + r.h <= d->y + d->h) {
-            return; /* already covered */
+    /* Coalesce with anything the new rectangle touches: a pointer move marks
+     * its old and new boxes, and publishing their union once is cheaper than
+     * composing and copying two overlapping rectangles. */
+    for (;;) {
+        int merged = 0;
+        for (i = 0; i < g_dirtyCount; i++) {
+            struct Rect *d = &g_dirty[i];
+            int x0;
+            int y0;
+            int x1;
+            int y1;
+            if (r.x > d->x + d->w || d->x > r.x + r.w || r.y > d->y + d->h ||
+                d->y > r.y + r.h) {
+                continue;
+            }
+            x0 = r.x < d->x ? r.x : d->x;
+            y0 = r.y < d->y ? r.y : d->y;
+            x1 = r.x + r.w > d->x + d->w ? r.x + r.w : d->x + d->w;
+            y1 = r.y + r.h > d->y + d->h ? r.y + r.h : d->y + d->h;
+            r.x = x0;
+            r.y = y0;
+            r.w = x1 - x0;
+            r.h = y1 - y0;
+            for (; i + 1 < g_dirtyCount; i++) {
+                g_dirty[i] = g_dirty[i + 1];
+            }
+            g_dirtyCount--;
+            merged = 1;
+            break;
+        }
+        if (!merged) {
+            break;
         }
     }
     if (g_dirtyCount < MAX_DIRTY) {
@@ -2650,6 +2771,54 @@ static void RenderFrame(void)
         }
         g_statPartial++;
         g_dirtyCount = 0;
+    }
+}
+
+/* The rectangle a hit target occupies, so hover and press states repaint only
+ * that control instead of the whole 960x480 frame. Before V11 every hover
+ * change set g_fullDirty, which recomposed and republished the entire screen
+ * while the pointer crossed the desktop: the main source of visible lag under
+ * TCG, even though composition itself was already off-screen. */
+static struct Rect HitRect(int kind, int index)
+{
+    struct Rect r = {0, 0, 0, 0};
+    switch (kind) {
+        case HIT_TILE:
+            if (index >= 0 && index < SHORTCUT_COUNT) r = ShortcutRect(index);
+            break;
+        case HIT_MENU_ITEM:
+            if (index >= 0 && index < APP_COUNT) r = MenuItemRect(index);
+            break;
+        case HIT_CALC:
+            if (index >= 0 && index < 16) r = CalcKeyRect(index / 4, index % 4);
+            break;
+        case HIT_FILE:
+            if (index >= 0 && index < 9) r = FileRowRect(index);
+            break;
+        case HIT_SETTING:
+            if (index >= 0 && index < SETTING_COUNT) r = SettingButtonRect(index);
+            break;
+        case HIT_START: r = StartRect(); break;
+        case HIT_TASKBAR_APP: r = TaskbarAppRect(); break;
+        case HIT_CLOSE: r = CloseRect(); break;
+        case HIT_TITLE: r = TitleRect(); break;
+        case HIT_LIST: r = ListButtonRect(); break;
+        default: break;
+    }
+    if (r.w > 0 && r.h > 0) {
+        r.x -= 3;
+        r.y -= 3;
+        r.w += 6;
+        r.h += 6;
+    }
+    return r;
+}
+
+static void MarkHitDirty(int kind, int index)
+{
+    struct Rect r = HitRect(kind, index);
+    if (r.w > 0 && r.h > 0) {
+        MarkDirtyRect(r);
     }
 }
 
@@ -2991,6 +3160,8 @@ int main(void)
     int lastClicks = 0;
     int lastKeys = 0;
     int lastHover = -2;
+    int lastHitKind = HIT_NONE;
+    int lastHitIndex = -1;
     int lastBtnDown = 0;
     int prevPtrX;
     int prevPtrY;
@@ -3037,7 +3208,7 @@ int main(void)
         if (g_btnDown != lastBtnDown) {
             lastBtnDown = g_btnDown;
             if (!g_dragActive) {
-                g_fullDirty = 1;
+                MarkHitDirty(g_hitKind, g_hitIndex);
             } else if (!g_btnDown) {
                 EndDrag();
             }
@@ -3054,8 +3225,11 @@ int main(void)
         if (hover != lastHover) {
             lastHover = hover;
             if (!g_dragActive) {
-                g_fullDirty = 1;
+                MarkHitDirty(lastHitKind, lastHitIndex);
+                MarkHitDirty(g_hitKind, g_hitIndex);
             }
+            lastHitKind = g_hitKind;
+            lastHitIndex = g_hitIndex;
         }
         if (g_ptrX != prevPtrX || g_ptrY != prevPtrY) {
             MarkDirtyRect(PointerRect(prevPtrX, prevPtrY));
