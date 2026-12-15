@@ -37,6 +37,7 @@ static void Compose(void)
 static void Shot(const char *dir, const char *name)
 {
     char path[256];
+    g_anim = 0; /* settled frame, as the QEMU screenshots are */
     snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
     Compose();
     WritePPM(path);
@@ -91,6 +92,7 @@ static void Type(const char *s)
     for (p = s; *p != '\0'; p++) {
         char c = *p;
         int i;
+        g_shift = (c >= 'A' && c <= 'Z');
         if (c >= 'a' && c <= 'z') {
             c = (char)(c - 'a' + 'A');
         }
@@ -128,6 +130,30 @@ static void OpenFromMenu(int index)
     TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
     TapPx(MenuItemRect(index).x + MenuItemRect(index).w / 2,
           MenuItemRect(index).y + MenuItemRect(index).h / 2);
+}
+
+static void Check(int cond, const char *what)
+{
+    printf("  check %s: %s\n", what, cond ? "ok" : "FAIL");
+    if (!cond) {
+        exit(1);
+    }
+}
+
+static long NearBlackPixels(void)
+{
+    long n = 0;
+    int i;
+    for (i = 0; i < WIDTH * HEIGHT; i++) {
+        uint32_t v = g_back[i];
+        int r = (int)(v & 0xFFu);
+        int g = (int)((v >> 8) & 0xFFu);
+        int b = (int)((v >> 16) & 0xFFu);
+        if (r < 16 && g < 24 && b < 32) {
+            n++;
+        }
+    }
+    return n;
 }
 
 static void CloseByX(void)
@@ -280,5 +306,123 @@ int main(int argc, char **argv)
     LoadSettings();
     printf("  after reload accent=%d clock24=%d cards=%d\n", g_accentSel, g_clock24, g_showCards);
     Shot(dir, "17-reboot-desktop");
+
+    /* V12 window manager: minimise to the dock, restore, maximise, exit */
+    OpenFromMenu(0);
+    TapPx(MinimizeRect().x + MinimizeRect().w / 2, MinimizeRect().y + MinimizeRect().h / 2);
+    printf("  after minimize screen=%d minimized=%d\n", g_screen, g_minimized[0]);
+    Shot(dir, "18-minimized");
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    printf("  after dock restore screen=%d\n", g_screen);
+    TapPx(MaximizeRect().x + MaximizeRect().w / 2, MaximizeRect().y + MaximizeRect().h / 2);
+    printf("  after maximize win=%d,%d %dx%d max=%d\n", g_winX, g_winY, g_winW, g_winH, g_winMax);
+    Check(g_winX == 12 && g_winW == 936 && g_winH == 384, "maximise fills the desktop");
+    Shot(dir, "19-maximized");
+    TapPx(MaximizeRect().x + MaximizeRect().w / 2, MaximizeRect().y + MaximizeRect().h / 2);
+    printf("  after restore win=%d,%d %dx%d max=%d\n", g_winX, g_winY, g_winW, g_winH, g_winMax);
+    TapPx(ExitRect().x + ExitRect().w / 2, ExitRect().y + ExitRect().h / 2);
+    printf("  after exit screen=%d running=%d\n", g_screen, g_running[0]);
+    Shot(dir, "20-after-exit");
+    /* V13 multitasking: two windows open together, focus by clicking the
+     * exposed part of the lower one, drag it over the other, minimise and
+     * restore, resize by the corner grip, switch with F3, search in START */
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    TapPx(DockRect(1).x + DockRect(1).w / 2, DockRect(1).y + DockRect(1).h / 2);
+    printf("  multi: z=%d focus=%d running=%d%d\n", g_zCount, g_focus, g_running[0],
+           g_running[1]);
+    Check(g_zCount == 2 && g_focus == 1, "two windows open, calculator focused");
+    Shot(dir, "22-multi-window");
+    {
+        long black = NearBlackPixels();
+        printf("  near-black pixels: %ld of %d\n", black, WIDTH * HEIGHT);
+        Check(black < WIDTH * HEIGHT / 10, "no black gaps in multi-window frame");
+    }
+    TapPx(120, 70); /* exposed NOTES title bar, left of the calculator */
+    printf("  after clicking lower window focus=%d\n", g_focus);
+    Check(g_focus == 0, "click raises and focuses the lower window");
+    {
+        struct Rect t = TitleRect();
+        DragTo(t.x + 200, t.y + 16, t.x + 240, t.y + 36);
+    }
+    Shot(dir, "23-drag-over");
+    Check(g_appX[0] == 120 && g_appY[0] == 76, "dragged window moved over the other");
+    Check(g_running[1] && !g_minimized[1], "window underneath still running");
+    TapPx(MinimizeRect().x + MinimizeRect().w / 2, MinimizeRect().y + MinimizeRect().h / 2);
+    printf("  after minimize notes focus=%d minimized=%d\n", g_focus, g_minimized[0]);
+    Check(g_focus == 1 && g_minimized[0], "minimise reveals and focuses calculator");
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    Check(g_focus == 0 && !g_minimized[0], "dock restores notes on top");
+    /* resize the calculator by its corner grip */
+    TapPx(DockRect(1).x + DockRect(1).w / 2, DockRect(1).y + DockRect(1).h / 2);
+    {
+        struct Rect grip = ResizeRect();
+        int x0 = grip.x + grip.w / 2;
+        int y0 = grip.y + grip.h / 2;
+        int i;
+        g_ptrX = x0;
+        g_ptrY = y0;
+        HitTest(x0, y0);
+        Check(g_hitKind == HIT_RESIZE && g_hitApp == 1, "resize grip hit");
+        g_btnDown = 1;
+        HandleClick(x0, y0);
+        for (i = 1; i <= 6; i++) {
+            g_ptrX = x0 - 60 * i / 6;
+            g_ptrY = y0 - 12 * i / 6;
+            ResizeUpdate();
+        }
+        g_btnDown = 0;
+        EndResize();
+    }
+    printf("  calc resized to %dx%d\n", g_appW[1], g_appH[1]);
+    Check(g_appW[1] == 560 && g_appH[1] == 308, "resize grip shrinks the window");
+    Shot(dir, "24-resized");
+    /* calculator decimal point */
+    {
+        struct Rect d = CalcDotRect();
+        TapPx(CalcKeyRect(0, 0).x + 20, CalcKeyRect(0, 0).y + 16);
+        TapPx(d.x + d.w / 2, d.y + d.h / 2);
+        TapPx(CalcKeyRect(0, 1).x + 20, CalcKeyRect(0, 1).y + 16);
+    }
+    printf("  calculator decimal display: %s\n", g_calcDisplay);
+    Check(strcmp(g_calcDisplay, "7.8") == 0, "decimal point entry");
+    /* F3 task switcher */
+    Press(61);
+    Shot(dir, "25-switcher");
+    Check(g_switcher == 1, "switcher opens");
+    Press(28);
+    printf("  after switcher commit focus=%d\n", g_focus);
+    Check(g_focus == 0, "switcher focuses the other window");
+    /* START search */
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    Type("clo");
+    Shot(dir, "26-start-search");
+    Press(28);
+    printf("  after search focus=%d running clock=%d\n", g_focus, g_running[3]);
+    Check(g_focus == 3 && g_running[3], "search opens clock");
+    Shot(dir, "27-search-clock");
+    /* idle: a settled frame must not repaint at all */
+    g_fb = g_back;
+    g_fullDirty = 0;
+    g_dirtyCount = 0;
+    g_toastTicks = 0;
+    {
+        unsigned long fullBefore = g_statFull;
+        unsigned long partialBefore = g_statPartial;
+        RenderFrame();
+        RenderFrame();
+        Check(g_statFull == fullBefore && g_statPartial == partialBefore,
+              "idle frame repaints nothing");
+    }
+    CloseByX(); /* clock */
+    TapPx(DockRect(1).x + DockRect(1).w / 2, DockRect(1).y + DockRect(1).h / 2);
+    CloseByX(); /* calculator */
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    TapPx(ExitRect().x + ExitRect().w / 2, ExitRect().y + ExitRect().h / 2);
+    printf("  after closing all z=%d focus=%d\n", g_zCount, g_focus);
+    Check(g_zCount == 0 && g_focus == -1, "all windows closed, desktop focused");
+    Shot(dir, "28-desktop-clean");
+    TapPx(SurpriseBadgeRect().x + SurpriseBadgeRect().w / 2,
+          SurpriseBadgeRect().y + SurpriseBadgeRect().h / 2);
+    Shot(dir, "29-surprise");
     return 0;
 }

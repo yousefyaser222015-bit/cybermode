@@ -86,9 +86,11 @@ def main(log_path, out_dir, port="5920"):
     print("idle after %d frames: full=%d partial=%d" % (len(frames), after_full, after_partial))
     if after_full != before_full:
         raise SystemExit("full-frame redraws while idle: %d -> %d" % (before_full, after_full))
-    # one partial repaint is allowed: the header clock redraws itself when the minute
-    # changes, which is exactly the small rectangle the frame check also tolerates.
-    if after_partial - before_partial > 1:
+    # two partial repaints are allowed: the header clock redraws itself when the
+    # minute changes, and the free-RAM reading redraws the status bar (plus the
+    # desktop SYSTEM card) when its whole-MB value changes. Both are small
+    # damage rectangles; a full-frame redraw while idle still fails above.
+    if after_partial - before_partial > 2:
         raise SystemExit("repeated repaints while idle: partial %d -> %d"
                          % (before_partial, after_partial))
     print("steady state verified: nothing repainted while idle")
