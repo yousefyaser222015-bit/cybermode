@@ -1,3 +1,144 @@
+# Cybermode V15 — real http networking, cypkg update, unix terminal, lowercase ui
+
+V15 attaches a virtio-net card (QEMU user networking) and uses the kernel
+virtnet driver plus lwIP POSIX sockets that were already in the image:
+
+- Browser loads real `http://` pages in the background and renders their
+  text; local `cybermode://` pages remain. `https://` reports the missing
+  TLS library honestly.
+- Terminal gains `ifconfig`, `netstat`, `ping`, `curl`, `wget` plus more
+  unix commands on native POSIX calls: `mkdir`, `rmdir`, `rm`, `touch`,
+  `cp`, `mv`, `head`, `tail`, `grep`, `wc`, `env`, `id`, `hostname`,
+  `uptime`, `history`, `which`.
+- `cypkg update` fetches a package index over HTTP, `cypkg repo` sets the
+  source, and `cypkg doctor` / `cypkg fix` check and repair package paths,
+  the registry and manifests from the terminal.
+- Interface text is mostly lowercase now, with capitals kept for the
+  wordmark and acronyms.
+- QEMU command adds `-netdev user,id=net0 -device
+  virtio-net-device,netdev=net0,mac=12:22:33:44:55:66`.
+
+Boundaries: no TLS/https or JavaScript yet, no Wi-Fi/Bluetooth radio
+(virtio-net is wired ethernet emulation), no HAP runtime, and `su` still
+switches the prompt only. The surprise stays behind the v15 badge.
+
+## previous release notes
+
+# Cybermode V14 — boot splash, dark theme, Terminal, Browser, Calendar, Tasks
+
+- **Boot splash**: Cybermode logo with staged progress (clock/storage,
+  settings/apps, connectivity probe, ready) for about a second, then the
+  desktop. Published as finished rectangles like every frame; no flicker.
+- **Familiar dark theme**: graphite greys with Windows-blue accent instead of
+  the navy/teal palette, closer to Windows 11 Dark / GNOME Adwaita Dark.
+- **Straight, even type**: one advance per size, one baseline (descenders for
+  g/j/p/q/y), full symbol set for terminal and addresses, vertically centred
+  button text everywhere.
+- **Ten built-in apps**: Notes, Calculator, Files, Clock, System, Settings,
+  plus new Terminal, Browser, Calendar and Tasks. Dock at the bottom with ten
+  slots, 5x2 START grid, six pinned desktop shortcuts, keys 1-0.
+- **Terminal**: Unix-style commands on the real local filesystem — help, ls,
+  cd, pwd, cat, echo, clear, uname, ps, free, df, date, whoami, su, exit,
+  apps — with history (up/down), Ctrl+C/Ctrl+L and scrolling. `su` switches
+  the prompt to root (simulated; uid unchanged, and it says so).
+- **cypkg**: local package manager — list/info/install/remove of data
+  bundles, registry and manifests persisted in `/storage/data`.
+- **Browser**: offline `cybermode://` page viewer with address bar, back/
+  forward/home, clickable links and an explicit offline page for web URLs.
+- **Calendar** month view and **Tasks** persistent to-do list.
+- **Connectivity settings**: Wi-Fi/Bluetooth preference toggles saved across
+  reboot, with a hardware probe that honestly reports no radio/controller
+  in this image (QEMU attaches no NIC or radio). Nothing connects yet.
+- **.hap support (preparatory)**: Files recognises `.hap`, shows package
+  info and ZIP entries, and INSTALL copies + registers it. No HAP runtime,
+  ability loader or signature check exists in this image; packages do not
+  execute. A demo.hap is seeded on first boot so this can be tried at once.
+- Multitasking, overlapping windows, damage-driven repaint and silent idle
+  are unchanged; the surprise stays behind the V14 badge.
+
+Limits, unchanged and explicit: no guest networking, Wi-Fi, Bluetooth,
+Internet, DNS, JavaScript, ArkUI/WebView, HAP execution, system shell, real
+root, Arabic text shaping, host clipboard or sound.
+
+
+V13 turns the single visible window into a real multitasking desktop and
+fixes the black gaps and inconsistent text reported in V12.
+
+## Multitasking window manager
+
+- Several app windows open on the desktop at the same time, stacked in
+  z-order. Clicking a window raises and focuses it; the focused frame is
+  coloured, covered windows stay intact underneath.
+- Dragging the top window repaints the exposed strip from the composed
+  scene, so the window below is revealed without black trails or flicker.
+- Minimise reveals and focuses the next window; restore from the dock puts
+  the window back on top. Maximise/restore, EXIT APP and per-app geometry
+  work per window, as before.
+- Windows resize by the bottom-right corner grip (down to each app's
+  minimum layout size) and maximise when dropped against the top edge.
+- F3 or Ctrl+Tab opens a task switcher over the visible windows; Enter or
+  a click focuses the chosen one.
+
+## No more black gaps, consistent text
+
+- The palette is lifted from near-black to a deep HarmonyOS-like blue;
+  measured near-black pixels fell from about 65% of a window frame in V12
+  to under 1%.
+- Shadows are translucent rounded layers instead of solid black slabs,
+  glass panels blend only inside their rounded shape, and title-bar
+  gradients are clipped to the rounded frame, so panel corners no longer
+  show dark square gaps.
+- The font gained real lowercase glyphs and punctuation, body text uses one
+  consistent spacing, and dim text is bright enough to read.
+
+## Daily-use additions
+
+- START search: type to filter the launcher, Enter opens the first match.
+- Toast notifications confirm actions such as saved settings.
+- Calculator decimal point (on-screen key and keyboard) and backspace.
+- Files lists up to 32 entries with PgUp/PgDn and wheel scrolling, and
+  text previews scroll too.
+- Input: a key queue with key repeat (holding Backspace keeps deleting),
+  Ctrl/Alt tracking, and mouse-wheel events.
+- The Clock app's right panel now shows real UTC instead of Cairo time
+  under a UTC label.
+- The V12 idle-repaint fix is included: with no input nothing repaints
+  unless a displayed value changes, and then only its rectangle.
+
+Still honest limits: no browser, no network, no Arabic text shaping, no
+host clipboard or sound, and app layouts keep a minimum window size.
+The six apps, 960x480 framebuffer and OpenHarmony Small / LiteOS-A base
+are unchanged, and the build reuses the existing Actions cache.
+
+
+This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
+
+## What changed in V12
+
+**A real window manager.** Every window now has three large controls — minimise, maximise/restore and close — plus a labelled red **EXIT APP** button in the footer. Minimised apps stay running in the dock with a hollow indicator; clicking them restores the window with its content, position and size intact. Maximised windows fill the desktop between the status bar and the dock and restore to their previous geometry. Switching apps keeps the previous app running. F1 minimises, F2 maximises, ESC closes.
+
+**A dock and a launcher grid.** The taskbar is now a glass dock with one slot per app, running/minimised/active indicators and hover labels. START opens a glass panel with a user/system card and a 3x2 grid of large app tiles. All six apps also have desktop shortcut cards.
+
+**Glass desktop.** Gradient wallpaper with colour glows, translucent glass panels (alpha-blended in the off-screen frame), a hero panel, live system/display/input widgets, a window-controls guide on the desktop, and a status bar showing free RAM from `/proc/meminfo` and the running-app count. Window opening and the launcher slide in with a short off-screen-composed transition; hover/press damage tracking from V11 is unchanged, so the display still does not flicker and idle frames repaint nothing unless a displayed value (the clock minute or the whole-MB free-RAM reading) actually changes, and then only its own rectangle.
+
+**Colour fix.** The gradient and blend helpers extracted red and blue from the wrong bytes of `0x00RRGGBB`, so every gradient and glass panel rendered brown instead of blue. V12 extracts channels correctly.
+
+**App polish.** Notes gained line numbers and a margin rule with wrapping that fits the window; calculator keys size to the window height; the Clock face centres and grows in a maximised window; System rows spread over taller windows. No browser was added. The QEMU test now captures twenty-three screenshots and proves minimise, dock restore, maximise, size restore and EXIT APP with the pointer alone, on a copy of the disk image so the shipped image stays clean.
+
+# Cybermode Lite Desktop V11 — OpenHarmony ARM QEMU
+
+This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.
+
+## What changed in V11
+
+**Hover no longer repaints the whole screen.** Composition was already off-screen, so the desktop did not flicker, but every hover or press change still recomposed and republished the entire 960×480 frame. Under TCG that made the pointer feel heavy while crossing the desktop. V11 repaints only the rectangle of the control the pointer left and the one it entered, and coalesces touching dirty rectangles into a single publish. The idle proof is unchanged: with no input nothing repaints, and the QEMU steady-state check still requires identical frames and a still full-redraw counter.
+
+**Every app has an identity colour and an icon tile.** Notes, Calculator, Files, Clock, System and Settings each keep the same coloured tile on the desktop shortcut cards, in the START launcher, on the taskbar chip and in the window title bar, whose accent line now uses the app colour too. Settings previously drew no icon at all; it now has a sliders glyph. Shortcut entries are proper cards with hover and pressed states instead of bare text rows.
+
+**A static wallpaper.** Gradient, ring clusters and a dot grid, drawn from primitives with no image assets. It is a pure function of position, so a clipped partial repaint reproduces exactly the pixels it overwrites, and the decoration is skipped when the repaint rectangle cannot see it.
+
+No browser was added, no app or layout rectangle moved, and the 960×480 framebuffer, window size and pointer-only test contract are unchanged.
+
 # Cybermode Lite Desktop V10 — OpenHarmony ARM QEMU
 
 This build is based on OpenHarmony 5.0.3 / LiteOS-A (`qemu_small_system_demo`, board `arm_virt`). The Cybermode app renders directly to the 960×480 virtio framebuffer to keep the system small.

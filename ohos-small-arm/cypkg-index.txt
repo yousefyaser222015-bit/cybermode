@@ -1,0 +1,6 @@
+remote-notes 2.0 notes and templates from the remote index
+web-tools 1.0 http tools data bundle
+theme-pack 1.3 extra accent themes from the web
+wallpapers 1.1 wallpaper data bundle from the web
+unix-utils 1.5 extra console command data
+calendar-data 1.1 holiday calendar data

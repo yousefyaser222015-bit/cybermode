@@ -37,6 +37,7 @@ static void Compose(void)
 static void Shot(const char *dir, const char *name)
 {
     char path[256];
+    g_anim = 0; /* settled frame, as the QEMU screenshots are */
     snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
     Compose();
     WritePPM(path);
@@ -91,15 +92,44 @@ static void Type(const char *s)
     for (p = s; *p != '\0'; p++) {
         char c = *p;
         int i;
-        if (c >= 'a' && c <= 'z') {
-            c = (char)(c - 'a' + 'A');
+        int done = 0;
+        g_shift = 0;
+        if (c >= 'A' && c <= 'Z') g_shift = 1;
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        for (i = 0; i < 26 && !done; i++) {
+            if (letters[i] == c) { Press(letterCodes[i]); done = 1; }
         }
-        for (i = 0; i < 26; i++) {
-            if (letters[i] == c) {
-                Press(letterCodes[i]);
+        if (done) continue;
+        if (c >= '1' && c <= '9') { Press(2 + c - '1'); continue; }
+        if (c == '0') { Press(11); continue; }
+        {
+            static const char sym[] = " -=[];'`,./";
+            static const int symCode[] = {57,12,13,26,27,39,40,41,51,52,53};
+            static const char shifted[] = "_+{}:\"~<>?";
+            static const int shiftedCode[] = {12,13,26,27,39,40,41,51,52,53};
+            for (i = 0; sym[i] != '\0'; i++) {
+                if (sym[i] == *p) { Press(symCode[i]); done = 1; break; }
             }
+            if (done) continue;
+            for (i = 0; shifted[i] != '\0'; i++) {
+                if (shifted[i] == *p) { g_shift = 1; Press(shiftedCode[i]); done = 1; break; }
+            }
+            if (done) continue;
+            if (*p == '!') { g_shift = 1; Press(2); }
+            else if (*p == '@') { g_shift = 1; Press(3); }
+            else if (*p == '#') { g_shift = 1; Press(4); }
+            else if (*p == '$') { g_shift = 1; Press(5); }
+            else if (*p == '%') { g_shift = 1; Press(6); }
+            else if (*p == '^') { g_shift = 1; Press(7); }
+            else if (*p == '&') { g_shift = 1; Press(8); }
+            else if (*p == '*') { g_shift = 1; Press(9); }
+            else if (*p == '(') { g_shift = 1; Press(10); }
+            else if (*p == ')') { g_shift = 1; Press(11); }
+            else if (*p == '|') { g_shift = 1; Press(43); }
+            else if (*p == '\\') { Press(43); }
         }
     }
+    g_shift = 0;
 }
 
 /* press on a rect, drag to a target pixel, release: the same sequence QMP sends */
@@ -128,6 +158,30 @@ static void OpenFromMenu(int index)
     TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
     TapPx(MenuItemRect(index).x + MenuItemRect(index).w / 2,
           MenuItemRect(index).y + MenuItemRect(index).h / 2);
+}
+
+static void Check(int cond, const char *what)
+{
+    printf("  check %s: %s\n", what, cond ? "ok" : "FAIL");
+    if (!cond) {
+        exit(1);
+    }
+}
+
+static long NearBlackPixels(void)
+{
+    long n = 0;
+    int i;
+    for (i = 0; i < WIDTH * HEIGHT; i++) {
+        uint32_t v = g_back[i];
+        int r = (int)(v & 0xFFu);
+        int g = (int)((v >> 8) & 0xFFu);
+        int b = (int)((v >> 16) & 0xFFu);
+        if (r < 16 && g < 24 && b < 32) {
+            n++;
+        }
+    }
+    return n;
 }
 
 static void CloseByX(void)
@@ -169,6 +223,13 @@ int main(int argc, char **argv)
     g_screen = SCREEN_HOME;
     g_ptrX = 480;
     g_ptrY = 300;
+    DrawBootSplash(62, "SETTINGS AND APPS");
+    {
+        char path[256];
+        snprintf(path, sizeof(path), "%s/00-boot.ppm", dir);
+        WritePPM(path);
+        printf("wrote %s\n", path);
+    }
     Shot(dir, "01-desktop");
 
     TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
@@ -280,5 +341,251 @@ int main(int argc, char **argv)
     LoadSettings();
     printf("  after reload accent=%d clock24=%d cards=%d\n", g_accentSel, g_clock24, g_showCards);
     Shot(dir, "17-reboot-desktop");
+
+    /* V12 window manager: minimise to the dock, restore, maximise, exit */
+    OpenFromMenu(0);
+    TapPx(MinimizeRect().x + MinimizeRect().w / 2, MinimizeRect().y + MinimizeRect().h / 2);
+    printf("  after minimize screen=%d minimized=%d\n", g_screen, g_minimized[0]);
+    Shot(dir, "18-minimized");
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    printf("  after dock restore screen=%d\n", g_screen);
+    TapPx(MaximizeRect().x + MaximizeRect().w / 2, MaximizeRect().y + MaximizeRect().h / 2);
+    printf("  after maximize win=%d,%d %dx%d max=%d\n", g_winX, g_winY, g_winW, g_winH, g_winMax);
+    Check(g_winX == 12 && g_winW == 936 && g_winH == 384, "maximise fills the desktop");
+    Shot(dir, "19-maximized");
+    TapPx(MaximizeRect().x + MaximizeRect().w / 2, MaximizeRect().y + MaximizeRect().h / 2);
+    printf("  after restore win=%d,%d %dx%d max=%d\n", g_winX, g_winY, g_winW, g_winH, g_winMax);
+    TapPx(ExitRect().x + ExitRect().w / 2, ExitRect().y + ExitRect().h / 2);
+    printf("  after exit screen=%d running=%d\n", g_screen, g_running[0]);
+    Shot(dir, "20-after-exit");
+    /* V13 multitasking: two windows open together, focus by clicking the
+     * exposed part of the lower one, drag it over the other, minimise and
+     * restore, resize by the corner grip, switch with F3, search in START */
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    TapPx(DockRect(1).x + DockRect(1).w / 2, DockRect(1).y + DockRect(1).h / 2);
+    printf("  multi: z=%d focus=%d running=%d%d\n", g_zCount, g_focus, g_running[0],
+           g_running[1]);
+    Check(g_zCount == 2 && g_focus == 1, "two windows open, calculator focused");
+    Shot(dir, "22-multi-window");
+    {
+        long black = NearBlackPixels();
+        printf("  near-black pixels: %ld of %d\n", black, WIDTH * HEIGHT);
+        Check(black < WIDTH * HEIGHT / 10, "no black gaps in multi-window frame");
+    }
+    TapPx(120, 70); /* exposed NOTES title bar, left of the calculator */
+    printf("  after clicking lower window focus=%d\n", g_focus);
+    Check(g_focus == 0, "click raises and focuses the lower window");
+    {
+        struct Rect t = TitleRect();
+        DragTo(t.x + 200, t.y + 16, t.x + 240, t.y + 36);
+    }
+    Shot(dir, "23-drag-over");
+    Check(g_appX[0] == 120 && g_appY[0] == 76, "dragged window moved over the other");
+    Check(g_running[1] && !g_minimized[1], "window underneath still running");
+    TapPx(MinimizeRect().x + MinimizeRect().w / 2, MinimizeRect().y + MinimizeRect().h / 2);
+    printf("  after minimize notes focus=%d minimized=%d\n", g_focus, g_minimized[0]);
+    Check(g_focus == 1 && g_minimized[0], "minimise reveals and focuses calculator");
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    Check(g_focus == 0 && !g_minimized[0], "dock restores notes on top");
+    /* resize the calculator by its corner grip */
+    TapPx(DockRect(1).x + DockRect(1).w / 2, DockRect(1).y + DockRect(1).h / 2);
+    {
+        struct Rect grip = ResizeRect();
+        int x0 = grip.x + grip.w / 2;
+        int y0 = grip.y + grip.h / 2;
+        int i;
+        g_ptrX = x0;
+        g_ptrY = y0;
+        HitTest(x0, y0);
+        Check(g_hitKind == HIT_RESIZE && g_hitApp == 1, "resize grip hit");
+        g_btnDown = 1;
+        HandleClick(x0, y0);
+        for (i = 1; i <= 6; i++) {
+            g_ptrX = x0 - 60 * i / 6;
+            g_ptrY = y0 - 12 * i / 6;
+            ResizeUpdate();
+        }
+        g_btnDown = 0;
+        EndResize();
+    }
+    printf("  calc resized to %dx%d\n", g_appW[1], g_appH[1]);
+    Check(g_appW[1] == 560 && g_appH[1] == 308, "resize grip shrinks the window");
+    Shot(dir, "24-resized");
+    /* calculator decimal point */
+    {
+        struct Rect d = CalcDotRect();
+        TapPx(CalcKeyRect(0, 0).x + 20, CalcKeyRect(0, 0).y + 16);
+        TapPx(d.x + d.w / 2, d.y + d.h / 2);
+        TapPx(CalcKeyRect(0, 1).x + 20, CalcKeyRect(0, 1).y + 16);
+    }
+    printf("  calculator decimal display: %s\n", g_calcDisplay);
+    Check(strcmp(g_calcDisplay, "7.8") == 0, "decimal point entry");
+    /* F3 task switcher */
+    Press(61);
+    Shot(dir, "25-switcher");
+    Check(g_switcher == 1, "switcher opens");
+    Press(28);
+    printf("  after switcher commit focus=%d\n", g_focus);
+    Check(g_focus == 0, "switcher focuses the other window");
+    /* START search */
+    TapPx(StartRect().x + StartRect().w / 2, StartRect().y + StartRect().h / 2);
+    Type("clo");
+    Shot(dir, "26-start-search");
+    Press(28);
+    printf("  after search focus=%d running clock=%d\n", g_focus, g_running[3]);
+    Check(g_focus == 3 && g_running[3], "search opens clock");
+    Shot(dir, "27-search-clock");
+    /* idle: a settled frame must not repaint at all */
+    g_fb = g_back;
+    g_fullDirty = 0;
+    g_dirtyCount = 0;
+    g_toastTicks = 0;
+    {
+        unsigned long fullBefore = g_statFull;
+        unsigned long partialBefore = g_statPartial;
+        RenderFrame();
+        RenderFrame();
+        Check(g_statFull == fullBefore && g_statPartial == partialBefore,
+              "idle frame repaints nothing");
+    }
+    CloseByX(); /* clock */
+    TapPx(DockRect(1).x + DockRect(1).w / 2, DockRect(1).y + DockRect(1).h / 2);
+    CloseByX(); /* calculator */
+    TapPx(DockRect(0).x + DockRect(0).w / 2, DockRect(0).y + DockRect(0).h / 2);
+    TapPx(ExitRect().x + ExitRect().w / 2, ExitRect().y + ExitRect().h / 2);
+    printf("  after closing all z=%d focus=%d\n", g_zCount, g_focus);
+    Check(g_zCount == 0 && g_focus == -1, "all windows closed, desktop focused");
+    Shot(dir, "28-desktop-clean");
+    /* V15: terminal, su, cypkg, posix and network */
+    OpenFromMenu(6);
+    Check(g_focus == 6, "terminal opens");
+    Type("help"); Press(28);
+    Type("echo cybermode-v15"); Press(28);
+    Type("ls"); Press(28);
+    Type("pwd"); Press(28);
+    Shot(dir, "30-terminal");
+    Type("su"); Press(28);
+    Check(g_termRoot == 1, "su switches prompt");
+    Type("whoami"); Press(28);
+    Type("cypkg list"); Press(28);
+    Type("cypkg install hello-notes"); Press(28);
+    Check(PkgInstalled("hello-notes"), "cypkg install registers package");
+    Shot(dir, "31-terminal-cypkg");
+    Type("cypkg remove hello-notes"); Press(28);
+    Check(!PkgInstalled("hello-notes"), "cypkg remove unregisters package");
+    Type("mkdir demo-dir"); Press(28);
+    Type("touch demo-dir/a.txt"); Press(28);
+    Type("cp demo-dir/a.txt demo-dir/b.txt"); Press(28);
+    Type("grep cybermode notes.txt"); Press(28);
+    Type("wc notes.txt"); Press(28);
+    Type("cypkg doctor"); Press(28);
+    Type("cypkg fix"); Press(28);
+    {
+        FILE *f = fopen(STORAGE_DIR "/cypkg-index.txt", "w");
+        if (f != NULL) {
+            fprintf(f, "remote-notes 2.0 notes from the remote index\n");
+            fclose(f);
+        }
+    }
+    Type("cypkg install remote-notes"); Press(28);
+    Check(PkgInstalled("remote-notes"), "cypkg installs from remote index");
+    Type("ifconfig"); Press(28);
+    Type("curl http://example.com/"); Press(28);
+    {
+        int i;
+        for (i = 0; i < 150 && g_netBusy; i++) usleep(100 * 1000);
+        PollNetJob();
+    }
+    Check(g_netOutCount > 0, "curl fetched a real http page");
+    Shot(dir, "31b-terminal-network");
+    Type("exit"); Press(28);
+    Check(g_termRoot == 0, "exit leaves root prompt");
+    CloseByX();
+    /* V15: browser local + real http */
+    OpenFromMenu(7);
+    Check(g_focus == 7, "browser opens");
+    Shot(dir, "32-browser-home");
+    TapPx(BrowserLinkRect(1).x + 40, BrowserLinkRect(1).y + 14);
+    Check(strcmp(g_browseUrl, "cybermode://about") == 0, "browser link navigates");
+    Shot(dir, "33-browser-about");
+    Press(28); /* edit address */
+    {
+        int i;
+        for (i = 0; i < 24; i++) Press(14);
+    }
+    Type("https://example.com"); Press(28);
+    Check(BrowseFind(g_browseUrl) == NULL && g_browseWeb, "https address goes to web fetch");
+    {
+        int i;
+        for (i = 0; i < 100 && g_netBusy; i++) usleep(100 * 1000);
+        PollNetJob();
+    }
+    Check(strstr(g_browseWebTitle, "tls") != NULL, "https honestly reports missing tls");
+    Shot(dir, "34-browser-https");
+    CloseByX();
+    /* V14: calendar + tasks */
+    OpenFromMenu(8);
+    Shot(dir, "35-calendar");
+    Press(106);
+    Check(g_calOffset == 1, "calendar next month");
+    CloseByX();
+    OpenFromMenu(9);
+    Type("ship v15"); Press(28);
+    Check(g_taskCount >= 1, "task added");
+    Shot(dir, "36-tasks");
+    TapPx(TaskRowRect(0).x + 60, TaskRowRect(0).y + 14);
+    Check(g_taskDone[0] == 1, "task toggles done");
+    CloseByX();
+    /* V14: connectivity settings */
+    OpenFromMenu(5);
+    TapPx(SettingTabRect(1).x + 40, SettingTabRect(1).y + 15);
+    Check(g_settingsTab == 1, "connectivity tab opens");
+    ClickSetting(8);
+    Check(g_wifiPref == 1, "wifi preference saved");
+    ClickSetting(10);
+    Check(g_btPref == 1, "bluetooth preference saved");
+    Shot(dir, "37-connectivity");
+    CloseByX();
+    LoadSettings();
+    Check(g_wifiPref == 1 && g_btPref == 1, "connectivity prefs survive reload");
+    /* tidy terminal test files so the files list matches the hap check */
+    unlink(STORAGE_DIR "/cypkg-index.txt");
+    unlink(STORAGE_DIR "/pkg-remote-notes.txt");
+    unlink(STORAGE_DIR "/demo-dir/a.txt");
+    unlink(STORAGE_DIR "/demo-dir/b.txt");
+    rmdir(STORAGE_DIR "/demo-dir");
+    /* V15: HAP recognition + installer */
+    OpenFromMenu(2);
+    {
+        int row = -1;
+        int i;
+        for (i = 0; i < g_fileCount; i++) {
+            if (g_fileTypes[i] == 'H') row = i;
+        }
+        Check(row >= 0, "demo.hap recognised in Files");
+        if (row >= 0) {
+            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+        }
+    }
+    Check(g_filePreviewOpen && strstr(g_filePreview, "HAP PACKAGE") != NULL,
+          "hap info preview");
+    Shot(dir, "38-hap-info");
+    TapPx(HapInstallRect().x + HapInstallRect().w / 2,
+          HapInstallRect().y + HapInstallRect().h / 2);
+    {
+        char path[160];
+        FILE *f;
+        snprintf(path, sizeof(path), "%s/installed-demo.hap", STORAGE_DIR);
+        f = fopen(path, "rb");
+        Check(f != NULL, "hap installer copies package");
+        if (f != NULL) fclose(f);
+    }
+    Shot(dir, "39-hap-installed");
+    CloseByX();
+    Check(g_zCount == 0 && g_focus == -1, "v15 apps all closed");
+    Shot(dir, "40-desktop-v15");
+    TapPx(SurpriseBadgeRect().x + SurpriseBadgeRect().w / 2,
+          SurpriseBadgeRect().y + SurpriseBadgeRect().h / 2);
+    Shot(dir, "29-surprise");
     return 0;
 }
