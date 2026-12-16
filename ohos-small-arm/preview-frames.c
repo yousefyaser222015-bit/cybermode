@@ -456,11 +456,11 @@ int main(int argc, char **argv)
     printf("  after closing all z=%d focus=%d\n", g_zCount, g_focus);
     Check(g_zCount == 0 && g_focus == -1, "all windows closed, desktop focused");
     Shot(dir, "28-desktop-clean");
-    /* V14: terminal, su, cypkg */
+    /* V15: terminal, su, cypkg, posix and network */
     OpenFromMenu(6);
     Check(g_focus == 6, "terminal opens");
     Type("help"); Press(28);
-    Type("echo cybermode-v14"); Press(28);
+    Type("echo cybermode-v15"); Press(28);
     Type("ls"); Press(28);
     Type("pwd"); Press(28);
     Shot(dir, "30-terminal");
@@ -473,10 +473,35 @@ int main(int argc, char **argv)
     Shot(dir, "31-terminal-cypkg");
     Type("cypkg remove hello-notes"); Press(28);
     Check(!PkgInstalled("hello-notes"), "cypkg remove unregisters package");
+    Type("mkdir demo-dir"); Press(28);
+    Type("touch demo-dir/a.txt"); Press(28);
+    Type("cp demo-dir/a.txt demo-dir/b.txt"); Press(28);
+    Type("grep cybermode notes.txt"); Press(28);
+    Type("wc notes.txt"); Press(28);
+    Type("cypkg doctor"); Press(28);
+    Type("cypkg fix"); Press(28);
+    {
+        FILE *f = fopen(STORAGE_DIR "/cypkg-index.txt", "w");
+        if (f != NULL) {
+            fprintf(f, "remote-notes 2.0 notes from the remote index\n");
+            fclose(f);
+        }
+    }
+    Type("cypkg install remote-notes"); Press(28);
+    Check(PkgInstalled("remote-notes"), "cypkg installs from remote index");
+    Type("ifconfig"); Press(28);
+    Type("curl http://example.com/"); Press(28);
+    {
+        int i;
+        for (i = 0; i < 150 && g_netBusy; i++) usleep(100 * 1000);
+        PollNetJob();
+    }
+    Check(g_netOutCount > 0, "curl fetched a real http page");
+    Shot(dir, "31b-terminal-network");
     Type("exit"); Press(28);
     Check(g_termRoot == 0, "exit leaves root prompt");
     CloseByX();
-    /* V14: browser local + offline */
+    /* V15: browser local + real http */
     OpenFromMenu(7);
     Check(g_focus == 7, "browser opens");
     Shot(dir, "32-browser-home");
@@ -489,8 +514,14 @@ int main(int argc, char **argv)
         for (i = 0; i < 24; i++) Press(14);
     }
     Type("https://example.com"); Press(28);
-    Check(BrowseFind(g_browseUrl) == NULL, "web address is offline page");
-    Shot(dir, "34-browser-offline");
+    Check(BrowseFind(g_browseUrl) == NULL && g_browseWeb, "https address goes to web fetch");
+    {
+        int i;
+        for (i = 0; i < 100 && g_netBusy; i++) usleep(100 * 1000);
+        PollNetJob();
+    }
+    Check(strstr(g_browseWebTitle, "tls") != NULL, "https honestly reports missing tls");
+    Shot(dir, "34-browser-https");
     CloseByX();
     /* V14: calendar + tasks */
     OpenFromMenu(8);
@@ -499,7 +530,7 @@ int main(int argc, char **argv)
     Check(g_calOffset == 1, "calendar next month");
     CloseByX();
     OpenFromMenu(9);
-    Type("ship v14"); Press(28);
+    Type("ship v15"); Press(28);
     Check(g_taskCount >= 1, "task added");
     Shot(dir, "36-tasks");
     TapPx(TaskRowRect(0).x + 60, TaskRowRect(0).y + 14);
@@ -517,7 +548,13 @@ int main(int argc, char **argv)
     CloseByX();
     LoadSettings();
     Check(g_wifiPref == 1 && g_btPref == 1, "connectivity prefs survive reload");
-    /* V14: HAP recognition + installer */
+    /* tidy terminal test files so the files list matches the hap check */
+    unlink(STORAGE_DIR "/cypkg-index.txt");
+    unlink(STORAGE_DIR "/pkg-remote-notes.txt");
+    unlink(STORAGE_DIR "/demo-dir/a.txt");
+    unlink(STORAGE_DIR "/demo-dir/b.txt");
+    rmdir(STORAGE_DIR "/demo-dir");
+    /* V15: HAP recognition + installer */
     OpenFromMenu(2);
     {
         int row = -1;
@@ -545,8 +582,8 @@ int main(int argc, char **argv)
     }
     Shot(dir, "39-hap-installed");
     CloseByX();
-    Check(g_zCount == 0 && g_focus == -1, "v14 apps all closed");
-    Shot(dir, "40-desktop-v14");
+    Check(g_zCount == 0 && g_focus == -1, "v15 apps all closed");
+    Shot(dir, "40-desktop-v15");
     TapPx(SurpriseBadgeRect().x + SurpriseBadgeRect().w / 2,
           SurpriseBadgeRect().y + SurpriseBadgeRect().h / 2);
     Shot(dir, "29-surprise");

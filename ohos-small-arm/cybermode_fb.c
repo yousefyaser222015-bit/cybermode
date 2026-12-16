@@ -35,6 +35,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <sys/ioctl.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netdb.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -676,7 +684,7 @@ static void Notify(const char *text);
 static int AppMatchesSearch(int app);
 
 /* last thing the desktop did, shown in the dock */
-static char g_status[40] = "READY";
+static char g_status[40] = "ready";
 
 /* set whenever the whole frame has to be composed again */
 static int g_fullDirty = 1;
@@ -1282,9 +1290,9 @@ static time_t RtcNow(void)
     return (time_t)v;
 }
 
-static const char *kWday[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-static const char *kMon[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                               "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+static const char *kWday[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
+static const char *kMon[12] = {"jan", "feb", "mar", "apr", "may", "jun",
+                               "jul", "aug", "sep", "oct", "nov", "dec"};
 
 /* Africa/Cairo, spelled out because the image carries no timezone database:
  * UTC+2 all year, UTC+3 from 00:00 on the last Friday of April (local) until
@@ -2080,7 +2088,7 @@ static void HapInstall(void)
     if (in == NULL || out == NULL) {
         if (in != NULL) fclose(in);
         if (out != NULL) fclose(out);
-        Notify("HAP INSTALL FAILED");
+        Notify("hap install failed");
         printf("cybermode: hap install %s result=failed\n", g_filePreviewName);
         return;
     }
@@ -2100,7 +2108,7 @@ static void HapInstall(void)
         fsync(fileno(r));
         fclose(r);
     }
-    Notify("HAP REGISTERED (NO RUNTIME)");
+    Notify("hap registered (no runtime)");
     snprintf(g_status, sizeof(g_status), "HAP %.20s", g_filePreviewName);
     printf("cybermode: hap install %s result=registered bytes=%ld runtime=none\n",
            g_filePreviewName, total);
@@ -2128,14 +2136,14 @@ static void OpenFilePreview(int index)
     fd = open(path, O_RDONLY, 0);
     if (fd < 0) {
         g_filePreviewError = 1;
-        snprintf(g_filePreview, sizeof(g_filePreview), "CANNOT OPEN FILE");
+        snprintf(g_filePreview, sizeof(g_filePreview), "cannot open file");
         g_filePreviewLen = strlen(g_filePreview);
     } else {
         n = read(fd, g_filePreview, sizeof(g_filePreview) - 1);
         close(fd);
         if (n < 0) {
             g_filePreviewError = 1;
-            snprintf(g_filePreview, sizeof(g_filePreview), "READ ERROR");
+            snprintf(g_filePreview, sizeof(g_filePreview), "read error");
             g_filePreviewLen = strlen(g_filePreview);
         } else {
             g_filePreview[n] = '\0';
@@ -2172,12 +2180,505 @@ static void EnterDir(int index)
         printf("cybermode: files enter %s\n", g_dir);
     }
     LoadFiles();
-    snprintf(g_status, sizeof(g_status), "DIR %s", AtRoot() ? "STORAGE" : g_dir + strlen(STORAGE_DIR) + 1);
+    snprintf(g_status, sizeof(g_status), "DIR %s", AtRoot() ? "storage" : g_dir + strlen(STORAGE_DIR) + 1);
     g_fullDirty = 1;
 }
 
 static const char *kAppNames[APP_COUNT];
-/* ================= V14 apps: Terminal, Browser, Calendar, Tasks =================
+/* ================= V15 network: virtio-net + lwIP POSIX sockets =================
+ * The kernel image already carries the QEMU virtnet driver and the lwIP
+ * stack (both are in the V14 binary); what was missing is a NIC on the
+ * QEMU command line and socket code here. With
+ *   -netdev user,id=net0 -device virtio-net-device,netdev=net0
+ * the driver raises its interface with a static 10.0.2.x address and
+ * gateway 10.0.2.2 (see device/qemu virtnet), and QEMU user networking
+ * provides DNS at 10.0.2.3 and NAT to the real internet. This layer
+ * speaks plain HTTP/1.0 and manual DNS over POSIX sockets. There is no
+ * TLS library in the image, so https:// is reported honestly instead
+ * of being faked. Fetches run on a worker thread so the desktop never
+ * freezes; the main loop applies the result when it lands. */
+
+#define NET_OUT_LINES 48
+#define NET_LINE_LEN 96
+static char g_netOut[NET_OUT_LINES][NET_LINE_LEN];
+static int g_netOutCount = 0;
+static volatile int g_netBusy = 0;
+static volatile int g_netDone = 0;
+static int g_netKind = 0; /* 1 terminal, 2 browser, 3 cypkg index */
+static char g_netUrl[192] = "";
+static char g_netStatus[96] = "";
+static char g_netIp[24] = "";
+static int g_netUp = 0;
+
+static void NetOutLine(const char *line)
+{
+    if (g_netOutCount >= NET_OUT_LINES) return;
+    snprintf(g_netOut[g_netOutCount], NET_LINE_LEN, "%.95s", line);
+    g_netOutCount++;
+}
+static void NetOutWrap(const char *text)
+{
+    /* wrap plain text at 88 columns on word boundaries */
+    char line[NET_LINE_LEN];
+    int used = 0;
+    const char *p = text;
+    line[0] = '\0';
+    while (*p != '\0') {
+        const char *sp = strchr(p, ' ');
+        int wlen = sp != NULL ? (int)(sp - p) : (int)strlen(p);
+        if (wlen > 88) wlen = 88;
+        if (used > 0 && used + 1 + wlen > 88) {
+            NetOutLine(line);
+            line[0] = '\0';
+            used = 0;
+        }
+        if (used > 0) {
+            strncat(line, " ", sizeof(line) - strlen(line) - 1);
+            used++;
+        }
+        strncat(line, p, (size_t)wlen < sizeof(line) - strlen(line) - 1
+                             ? (size_t)wlen
+                             : sizeof(line) - strlen(line) - 1);
+        used += wlen;
+        p += wlen;
+        while (*p == ' ') p++;
+    }
+    if (line[0] != '\0') NetOutLine(line);
+}
+
+/* manual DNS A query: no resolv.conf exists in this image */
+static int DnsResolve(const char *host, struct in_addr *out)
+{
+    static const char *servers[2] = {"10.0.2.3", "8.8.8.8"};
+    int s;
+    int attempt;
+    if (inet_aton(host, out) != 0) return 1;
+    for (attempt = 0; attempt < 2; attempt++) {
+        unsigned char pkt[512];
+        unsigned char resp[1024];
+        int n = 0;
+        const char *p = host;
+        struct sockaddr_in dst;
+        struct timeval tv;
+        ssize_t got;
+        s = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s < 0) return 0;
+        tv.tv_sec = 3;
+        tv.tv_usec = 0;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        memset(pkt, 0, sizeof(pkt));
+        pkt[0] = 0x43; pkt[1] = 0x4d; /* id "CM" */
+        pkt[2] = 0x01;                /* recursion desired */
+        pkt[5] = 1;                   /* one question */
+        n = 12;
+        while (*p != '\0') {
+            const char *dot = strchr(p, '.');
+            int len = dot != NULL ? (int)(dot - p) : (int)strlen(p);
+            if (len <= 0 || len > 63 || n + len + 1 >= 500) break;
+            pkt[n++] = (unsigned char)len;
+            memcpy(pkt + n, p, (size_t)len);
+            n += len;
+            p += len + (dot != NULL ? 1 : 0);
+        }
+        pkt[n++] = 0;
+        pkt[n++] = 0; pkt[n++] = 1; /* A */
+        pkt[n++] = 0; pkt[n++] = 1; /* IN */
+        memset(&dst, 0, sizeof(dst));
+        dst.sin_family = AF_INET;
+        dst.sin_port = htons(53);
+        dst.sin_addr.s_addr = inet_addr(servers[attempt]);
+        if (sendto(s, pkt, (size_t)n, 0, (struct sockaddr *)&dst, sizeof(dst)) < 0) {
+            close(s);
+            continue;
+        }
+        got = recv(s, resp, sizeof(resp), 0);
+        close(s);
+        if (got < 12) continue;
+        {
+            int qd = (resp[4] << 8) | resp[5];
+            int an = (resp[6] << 8) | resp[7];
+            int off = 12;
+            int i;
+            for (i = 0; i < qd && off < got; i++) {
+                while (off < got && resp[off] != 0) {
+                    if ((resp[off] & 0xc0) == 0xc0) { off += 2; goto qdone; }
+                    off += resp[off] + 1;
+                }
+                off++;
+            qdone:
+                off += 4;
+            }
+            for (i = 0; i < an && off + 12 <= got; i++) {
+                int type, rdlen;
+                if ((resp[off] & 0xc0) == 0xc0) {
+                    off += 2;
+                } else {
+                    while (off < got && resp[off] != 0) off += resp[off] + 1;
+                    off++;
+                }
+                if (off + 10 > got) break;
+                type = (resp[off] << 8) | resp[off + 1];
+                rdlen = (resp[off + 8] << 8) | resp[off + 9];
+                off += 10;
+                if (type == 1 && rdlen == 4 && off + 4 <= got) {
+                    memcpy(&out->s_addr, resp + off, 4);
+                    return 1;
+                }
+                off += rdlen;
+            }
+        }
+    }
+    {
+        struct addrinfo hints;
+        struct addrinfo *res = NULL;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        if (getaddrinfo(host, NULL, &hints, &res) == 0 && res != NULL) {
+            *out = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+            freeaddrinfo(res);
+            return 1;
+        }
+        if (res != NULL) freeaddrinfo(res);
+    }
+    return 0;
+}
+
+static int TcpConnectTimeout(struct in_addr ip, int port, int secs)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in dst;
+    struct timeval tv;
+    int flags;
+    if (s < 0) return -1;
+    flags = fcntl(s, F_GETFL, 0);
+    if (flags >= 0) fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    memset(&dst, 0, sizeof(dst));
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons((unsigned short)port);
+    dst.sin_addr = ip;
+    if (connect(s, (struct sockaddr *)&dst, sizeof(dst)) != 0) {
+        fd_set wf;
+        int err = 0;
+        socklen_t elen = sizeof(err);
+        if (errno != EINPROGRESS) {
+            close(s);
+            return -1;
+        }
+        FD_ZERO(&wf);
+        FD_SET(s, &wf);
+        tv.tv_sec = secs;
+        tv.tv_usec = 0;
+        if (select(s + 1, NULL, &wf, NULL, &tv) <= 0 ||
+            getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0) {
+            close(s);
+            return -1;
+        }
+    }
+    if (flags >= 0) fcntl(s, F_SETFL, flags);
+    tv.tv_sec = secs;
+    tv.tv_usec = 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return s;
+}
+
+/* fetch http://host[:port]/path into a malloc'd buffer (caller frees).
+ * Follows up to 3 redirects. Returns HTTP status or -1, sets *err. */
+static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, int errLen)
+{
+    char cur[256];
+    int hop;
+    *bodyOut = NULL;
+    *bodyLen = 0;
+    snprintf(cur, sizeof(cur), "%.255s", url);
+    for (hop = 0; hop < 4; hop++) {
+        char host[128];
+        char path[192];
+        int port = 80;
+        const char *p;
+        const char *slash;
+        struct in_addr ip;
+        int s;
+        char req[512];
+        char *resp = NULL;
+        int respLen = 0;
+        int respCap = 0;
+        int status = 0;
+        char *hdrEnd;
+        if (strncmp(cur, "https://", 8) == 0) {
+            snprintf(err, (size_t)errLen,
+                     "https needs tls, which this image does not have yet");
+            return -2;
+        }
+        if (strncmp(cur, "http://", 7) != 0) {
+            snprintf(err, (size_t)errLen, "only http:// urls are supported");
+            return -1;
+        }
+        p = cur + 7;
+        slash = strchr(p, '/');
+        {
+            int hlen = slash != NULL ? (int)(slash - p) : (int)strlen(p);
+            char *colon;
+            if (hlen <= 0 || hlen >= (int)sizeof(host)) {
+                snprintf(err, (size_t)errLen, "bad host in url");
+                return -1;
+            }
+            memcpy(host, p, (size_t)hlen);
+            host[hlen] = '\0';
+            colon = strchr(host, ':');
+            if (colon != NULL) {
+                port = atoi(colon + 1);
+                *colon = '\0';
+                if (port <= 0 || port > 65535) port = 80;
+            }
+        }
+        snprintf(path, sizeof(path), "%s", slash != NULL ? slash : "/");
+        if (!DnsResolve(host, &ip)) {
+            snprintf(err, (size_t)errLen, "dns failed for %s (no network?)", host);
+            return -1;
+        }
+        s = TcpConnectTimeout(ip, port, 5);
+        if (s < 0) {
+            snprintf(err, (size_t)errLen, "connect failed to %s:%d", host, port);
+            return -1;
+        }
+        snprintf(req, sizeof(req),
+                 "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Cybermode/15\r\n"
+                 "Accept: text/html,text/plain,*/*\r\nConnection: close\r\n\r\n",
+                 path, host);
+        if (send(s, req, strlen(req), 0) < 0) {
+            close(s);
+            snprintf(err, (size_t)errLen, "send failed");
+            return -1;
+        }
+        for (;;) {
+            ssize_t r;
+            if (respLen + 4096 + 1 > respCap) {
+                char *nb;
+                respCap = respCap == 0 ? 16384 : respCap * 2;
+                if (respCap > 262144) break;
+                nb = realloc(resp, (size_t)respCap);
+                if (nb == NULL) break;
+                resp = nb;
+            }
+            r = recv(s, resp + respLen, (size_t)(respCap - respLen - 1), 0);
+            if (r < 0) break;
+            if (r == 0) break;
+            respLen += (int)r;
+            if (respLen >= 200000) break;
+        }
+        close(s);
+        if (resp == NULL || respLen == 0) {
+            free(resp);
+            snprintf(err, (size_t)errLen, "empty reply from %s", host);
+            return -1;
+        }
+        resp[respLen] = '\0';
+        {
+            char *sp = strchr(resp, ' ');
+            status = sp != NULL ? atoi(sp + 1) : 0;
+        }
+        hdrEnd = strstr(resp, "\r\n\r\n");
+        if ((status == 301 || status == 302 || status == 307 || status == 308) &&
+            hdrEnd != NULL) {
+            char *loc = strstr(resp, "\nLocation:");
+            if (loc == NULL) loc = strstr(resp, "\nlocation:");
+            if (loc != NULL && loc < hdrEnd) {
+                char next[256];
+                int i = 0;
+                loc += 10;
+                while (*loc == ' ') loc++;
+                while (loc[i] != '\0' && loc[i] != '\r' && loc[i] != '\n' &&
+                       i < (int)sizeof(next) - 1) {
+                    next[i] = loc[i];
+                    i++;
+                }
+                next[i] = '\0';
+                free(resp);
+                if (next[0] == '/') {
+                    snprintf(cur, sizeof(cur), "http://%s:%d%.150s", host, port, next);
+                } else {
+                    snprintf(cur, sizeof(cur), "%.255s", next);
+                }
+                continue;
+            }
+        }
+        if (hdrEnd != NULL) {
+            int blen = respLen - (int)(hdrEnd + 4 - resp);
+            char *body = malloc((size_t)blen + 1);
+            if (body == NULL) {
+                free(resp);
+                snprintf(err, (size_t)errLen, "out of memory");
+                return -1;
+            }
+            /* minimal chunked decoding */
+            if (strstr(resp, "chunked") != NULL && strstr(resp, "chunked") < hdrEnd) {
+                char *src = hdrEnd + 4;
+                char *dst = body;
+                char *end = resp + respLen;
+                while (src < end) {
+                    long chunk = strtol(src, &src, 16);
+                    if (chunk <= 0) break;
+                    while (src < end && (*src == '\r' || *src == '\n')) src++;
+                    if (src + chunk > end) chunk = end - src;
+                    memcpy(dst, src, (size_t)chunk);
+                    dst += chunk;
+                    src += chunk;
+                    while (src < end && (*src == '\r' || *src == '\n')) src++;
+                }
+                *dst = '\0';
+                *bodyLen = (int)(dst - body);
+            } else {
+                memcpy(body, hdrEnd + 4, (size_t)blen);
+                body[blen] = '\0';
+                *bodyLen = blen;
+            }
+            *bodyOut = body;
+        } else {
+            *bodyOut = resp;
+            *bodyLen = respLen;
+            resp = NULL;
+        }
+        free(resp);
+        snprintf(g_netIp, sizeof(g_netIp), "%s", inet_ntoa(ip));
+        return status;
+    }
+    snprintf(err, (size_t)errLen, "too many redirects");
+    return -1;
+}
+
+/* strip html to readable text lines in g_netOut */
+static void HtmlToLines(const char *html)
+{
+    static char text[32768];
+    int t = 0;
+    const char *p = html;
+    int inTag = 0;
+    int skip = 0; /* inside script/style */
+    while (*p != '\0' && t < (int)sizeof(text) - 2) {
+        if (*p == '<') {
+            if (strncasecmp(p, "<script", 7) == 0 || strncasecmp(p, "<style", 6) == 0) {
+                skip = 1;
+            } else if (strncasecmp(p, "</script", 8) == 0 ||
+                       strncasecmp(p, "</style", 7) == 0) {
+                skip = 0;
+            } else if (!skip &&
+                       (strncasecmp(p, "<p", 2) == 0 || strncasecmp(p, "<br", 3) == 0 ||
+                        strncasecmp(p, "<li", 3) == 0 || strncasecmp(p, "<h", 2) == 0 ||
+                        strncasecmp(p, "<div", 4) == 0 || strncasecmp(p, "<tr", 3) == 0)) {
+                if (t > 0 && text[t - 1] != '\n') text[t++] = '\n';
+            }
+            inTag = 1;
+            p++;
+            continue;
+        }
+        if (*p == '>') {
+            inTag = 0;
+            p++;
+            continue;
+        }
+        if (inTag || skip) {
+            p++;
+            continue;
+        }
+        if (*p == '&') {
+            if (strncmp(p, "&amp;", 5) == 0) { text[t++] = '&'; p += 5; continue; }
+            if (strncmp(p, "&lt;", 4) == 0) { text[t++] = '<'; p += 4; continue; }
+            if (strncmp(p, "&gt;", 4) == 0) { text[t++] = '>'; p += 4; continue; }
+            if (strncmp(p, "&quot;", 6) == 0) { text[t++] = '"'; p += 6; continue; }
+            if (strncmp(p, "&nbsp;", 6) == 0) { text[t++] = ' '; p += 6; continue; }
+            if (strncmp(p, "&#39;", 5) == 0) { text[t++] = '\''; p += 5; continue; }
+        }
+        if ((unsigned char)*p >= 32 && (unsigned char)*p < 127) {
+            text[t++] = *p;
+        } else if (*p == '\n' || *p == '\t' || *p == '\r') {
+            text[t++] = ' ';
+        }
+        p++;
+    }
+    text[t] = '\0';
+    {
+        char *save = NULL;
+        char *line = strtok_r(text, "\n", &save);
+        while (line != NULL && g_netOutCount < NET_OUT_LINES) {
+            while (*line == ' ') line++;
+            if (*line != '\0') NetOutWrap(line);
+            line = strtok_r(NULL, "\n", &save);
+        }
+    }
+    if (g_netOutCount == 0) NetOutLine("(page had no readable text)");
+}
+
+static void *NetWorker(void *arg)
+{
+    char *body = NULL;
+    int bodyLen = 0;
+    char err[128] = "";
+    int status;
+    (void)arg;
+    g_netOutCount = 0;
+    status = HttpFetch(g_netUrl, &body, &bodyLen, err, sizeof(err));
+    if (status < 0) {
+        snprintf(g_netStatus, sizeof(g_netStatus), "error: %.80s", err);
+        NetOutLine(g_netStatus);
+        if (status == -2) {
+            NetOutLine("try the http:// version of the address.");
+        }
+        printf("cybermode: net fetch %s result=error %s\n", g_netUrl, err);
+    } else {
+        snprintf(g_netStatus, sizeof(g_netStatus), "http %d - %d bytes from %s",
+                 status, bodyLen, g_netIp);
+        printf("cybermode: net fetch %s result=http-%d bytes=%d\n",
+               g_netUrl, status, bodyLen);
+        g_netUp = 1;
+        if (g_netKind == 3) {
+            /* cypkg index: save raw body for the main thread to parse */
+            FILE *f = fopen(STORAGE_DIR "/cypkg-index.txt", "w");
+            if (f != NULL && body != NULL) {
+                fwrite(body, 1, (size_t)bodyLen, f);
+                fflush(f);
+                fsync(fileno(f));
+                fclose(f);
+            }
+            NetOutLine(g_netStatus);
+        } else if (body != NULL && strchr(body, '<') != NULL) {
+            HtmlToLines(body);
+        } else if (body != NULL) {
+            char *save = NULL;
+            char *line = strtok_r(body, "\n", &save);
+            while (line != NULL && g_netOutCount < NET_OUT_LINES) {
+                line[strcspn(line, "\r")] = '\0';
+                if (line[0] != '\0') NetOutWrap(line);
+                line = strtok_r(NULL, "\n", &save);
+            }
+        }
+    }
+    free(body);
+    g_netDone = 1;
+    g_netBusy = 0;
+    return NULL;
+}
+
+static int NetStartFetch(int kind, const char *url)
+{
+    pthread_t th;
+    if (g_netBusy) return 0;
+    snprintf(g_netUrl, sizeof(g_netUrl), "%.191s", url);
+    g_netKind = kind;
+    g_netDone = 0;
+    g_netBusy = 1;
+    snprintf(g_netStatus, sizeof(g_netStatus), "loading %.80s ...", url);
+    if (pthread_create(&th, NULL, NetWorker, NULL) != 0) {
+        g_netBusy = 0;
+        return 0;
+    }
+    pthread_detach(th);
+    return 1;
+}
+
+
+/* ================= V15 apps: Terminal, Browser, Calendar, Tasks =================
  * All four are built into this process. The terminal is a Unix-style command
  * console over the real local filesystem (/storage/data and /proc), not a
  * system shell: there is no exec in this image, so commands are implemented
@@ -2221,8 +2722,8 @@ static void TermPrintf(const char *fmt, const char *a, const char *b)
 static void TermWelcome(void)
 {
     if (g_termCount > 0) return;
-    TermPrint("Cybermode console - Unix commands on local files");
-    TermPrint("Built-in interpreter, not a system shell. Type help.");
+    TermPrint("cybermode console - unix commands, posix files and network");
+    TermPrint("built-in interpreter on liteos-a posix. type help.");
     TermPrint("");
 }
 
@@ -2282,72 +2783,302 @@ static const struct Pkg *PkgFind(const char *name)
     }
     return NULL;
 }
+/* remote index fetched by `cypkg update`: one package per line,
+ * "name version description..." in /storage/data/cypkg-index.txt */
+#define PKG_INDEX_PATH STORAGE_DIR "/cypkg-index.txt"
+#define PKG_REPO_PATH STORAGE_DIR "/cypkg-repo.txt"
+#define PKG_REPO_DEFAULT \
+    "https://raw.githubusercontent.com/yousefyaser222015-bit/cybermode/" \
+    "cybermode-gui-v15/ohos-small-arm/cypkg-index.txt"
+static int PkgRemoteFind(const char *name, char *ver, int verLen, char *desc, int descLen)
+{
+    FILE *f = fopen(PKG_INDEX_PATH, "r");
+    char line[192];
+    int found = 0;
+    if (f == NULL) return 0;
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char n[48], v[24];
+        int used = 0;
+        if (sscanf(line, "%47s %23s %n", n, v, &used) < 2) continue;
+        if (strcmp(n, name) == 0) {
+            snprintf(ver, (size_t)verLen, "%s", v);
+            snprintf(desc, (size_t)descLen, "%.90s", line + used);
+            desc[strcspn(desc, "\r\n")] = '\0';
+            found = 1;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+static void PkgRepoUrl(char *out, int len)
+{
+    FILE *f = fopen(PKG_REPO_PATH, "r");
+    if (f != NULL) {
+        if (fgets(out, len, f) != NULL) {
+            out[strcspn(out, "\r\n")] = '\0';
+            fclose(f);
+            if (out[0] != '\0') return;
+        } else {
+            fclose(f);
+        }
+    }
+    snprintf(out, (size_t)len, "%s", PKG_REPO_DEFAULT);
+}
+static int PkgInstallOne(const char *name, const char *ver, const char *desc,
+                         const char *source)
+{
+    FILE *f;
+    char manifest[128];
+    FILE *m;
+    if (PkgInstalled(name)) return 0;
+    f = fopen(PKG_PATH, "a");
+    if (f != NULL) {
+        fprintf(f, "%s\n", name);
+        fflush(f);
+        fsync(fileno(f));
+        fclose(f);
+    }
+    snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt", STORAGE_DIR, name);
+    m = fopen(manifest, "w");
+    if (m != NULL) {
+        fprintf(m, "package %s\nversion %s\n%s\nsource %s\n", name, ver, desc, source);
+        fflush(m);
+        fsync(fileno(m));
+        fclose(m);
+    }
+    return 1;
+}
+/* cypkg doctor/fix: verify storage paths, registry and manifests, and
+ * repair what is repairable from the terminal itself. */
+static void CypkgDoctor(int fix)
+{
+    struct stat st;
+    int problems = 0;
+    int repaired = 0;
+    int i;
+    char buf[160];
+    if (stat(STORAGE_DIR, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        TermPrint("doctor: storage dir missing");
+        problems++;
+        if (fix && mkdir(STORAGE_DIR, 0755) == 0) repaired++;
+    } else {
+        TermPrint("doctor: storage dir ok");
+    }
+    {
+        FILE *f = fopen(PKG_PATH, "r");
+        if (f == NULL) {
+            TermPrint("doctor: registry missing (no packages yet)");
+            if (fix) {
+                f = fopen(PKG_PATH, "w");
+                if (f != NULL) { fclose(f); repaired++; }
+            }
+        } else {
+            char line[64];
+            int stale = 0;
+            while (fgets(line, sizeof(line), f) != NULL) {
+                char manifest[128];
+                line[strcspn(line, "\r\n")] = '\0';
+                if (line[0] == '\0') continue;
+                snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt",
+                         STORAGE_DIR, line);
+                if (stat(manifest, &st) != 0) {
+                    snprintf(buf, sizeof(buf), "doctor: %s installed, manifest missing",
+                             line);
+                    TermPrint(buf);
+                    problems++;
+                    stale++;
+                    if (fix) {
+                        char ver[24] = "?", desc[96] = "repaired manifest";
+                        const struct Pkg *p = PkgFind(line);
+                        FILE *m;
+                        if (p != NULL) {
+                            snprintf(ver, sizeof(ver), "%s", p->ver);
+                            snprintf(desc, sizeof(desc), "%s", p->desc);
+                        } else {
+                            PkgRemoteFind(line, ver, sizeof(ver), desc, sizeof(desc));
+                        }
+                        m = fopen(manifest, "w");
+                        if (m != NULL) {
+                            fprintf(m, "package %s\nversion %s\n%s\nsource repaired\n",
+                                    line, ver, desc);
+                            fclose(m);
+                            repaired++;
+                        }
+                    }
+                }
+            }
+            fclose(f);
+            if (stale == 0) TermPrint("doctor: registry and manifests ok");
+        }
+    }
+    for (i = 0; i < PKG_COUNT; i++) {
+        (void)i;
+    }
+    if (stat(PKG_INDEX_PATH, &st) == 0) {
+        snprintf(buf, sizeof(buf), "doctor: remote index present (%lu bytes)",
+                 (unsigned long)st.st_size);
+        TermPrint(buf);
+    } else {
+        TermPrint("doctor: no remote index yet - run: cypkg update");
+    }
+    {
+        int s = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s >= 0) {
+            TermPrint("doctor: posix sockets available (lwIP)");
+            close(s);
+        } else {
+            TermPrint("doctor: sockets unavailable - attach virtio-net in qemu");
+            problems++;
+        }
+    }
+    snprintf(buf, sizeof(buf), "doctor: %d problem(s)%s%d repaired",
+             problems, fix ? ", " : " - run cypkg fix, ", repaired);
+    TermPrint(buf);
+    printf("cybermode: cypkg %s problems=%d repaired=%d\n",
+           fix ? "fix" : "doctor", problems, repaired);
+}
 static void Cypkg(const char *arg1, const char *arg2)
 {
     int i;
-    char buf[128];
+    char buf[192];
     if (arg1 == NULL || strcmp(arg1, "list") == 0) {
-        TermPrint("cypkg - local data bundles (not HAP/native code)");
+        FILE *f;
+        TermPrint("cypkg - local bundles plus remote index (data, not native code)");
         for (i = 0; i < PKG_COUNT; i++) {
             snprintf(buf, sizeof(buf), "  %-14s %-5s %s %s", kPkgs[i].name, kPkgs[i].ver,
                      PkgInstalled(kPkgs[i].name) ? "[installed]" : "           ",
                      kPkgs[i].desc);
             TermPrint(buf);
         }
-        printf("cybermode: cypkg list\n");
-    } else if (strcmp(arg1, "info") == 0 && arg2 != NULL) {
-        const struct Pkg *p = PkgFind(arg2);
-        if (p == NULL) {
-            TermPrintf("cypkg: no such package: %s", arg2, "");
+        f = fopen(PKG_INDEX_PATH, "r");
+        if (f != NULL) {
+            char line[192];
+            while (fgets(line, sizeof(line), f) != NULL) {
+                char n[48], v[24];
+                int used = 0;
+                if (sscanf(line, "%47s %23s %n", n, v, &used) < 2) continue;
+                if (PkgFind(n) != NULL) continue;
+                line[strcspn(line, "\r\n")] = '\0';
+                snprintf(buf, sizeof(buf), "  %-14s %-5s %s %.60s", n, v,
+                         PkgInstalled(n) ? "[installed]" : "[remote]   ",
+                         line + used);
+                TermPrint(buf);
+            }
+            fclose(f);
         } else {
-            snprintf(buf, sizeof(buf), "%s %s - %s", p->name, p->ver, p->desc);
-            TermPrint(buf);
-            TermPrint(PkgInstalled(p->name) ? "status: installed (local data)"
-                                            : "status: not installed");
+            TermPrint("  (no remote index - run: cypkg update)");
         }
-    } else if (strcmp(arg1, "install") == 0 && arg2 != NULL) {
-        const struct Pkg *p = PkgFind(arg2);
-        if (p == NULL) {
-            TermPrintf("cypkg: no such package: %s", arg2, "");
-            printf("cybermode: cypkg install %s result=unknown\n", arg2);
-        } else if (PkgInstalled(p->name)) {
-            TermPrintf("%s is already installed", p->name, "");
+        printf("cybermode: cypkg list\n");
+    } else if (strcmp(arg1, "update") == 0) {
+        char url[224];
+        if (arg2 != NULL) {
+            snprintf(url, sizeof(url), "%.220s", arg2);
         } else {
-            FILE *f = fopen(PKG_PATH, "a");
-            char manifest[128];
-            FILE *m;
+            PkgRepoUrl(url, sizeof(url));
+        }
+        if (NetStartFetch(3, url)) {
+            TermPrintf("cypkg: fetching index from %s", url, "");
+            TermPrint("cypkg: downloading in background...");
+        } else {
+            TermPrint("cypkg: network busy, wait for the current fetch");
+        }
+        printf("cybermode: cypkg update start %s\n", url);
+    } else if (strcmp(arg1, "repo") == 0) {
+        if (arg2 == NULL) {
+            char url[224];
+            PkgRepoUrl(url, sizeof(url));
+            TermPrintf("cypkg repo: %s", url, "");
+        } else {
+            FILE *f = fopen(PKG_REPO_PATH, "w");
             if (f != NULL) {
-                fprintf(f, "%s\n", p->name);
+                fprintf(f, "%s\n", arg2);
                 fflush(f);
                 fsync(fileno(f));
                 fclose(f);
             }
-            snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt", STORAGE_DIR, p->name);
-            m = fopen(manifest, "w");
-            if (m != NULL) {
-                fprintf(m, "package %s\nversion %s\n%s\n", p->name, p->ver, p->desc);
-                fclose(m);
-            }
-            snprintf(buf, sizeof(buf), "installed %s %s (local data bundle)", p->name, p->ver);
+            TermPrintf("cypkg repo set to %s", arg2, "");
+            printf("cybermode: cypkg repo %s\n", arg2);
+        }
+    } else if (strcmp(arg1, "doctor") == 0) {
+        CypkgDoctor(0);
+    } else if (strcmp(arg1, "fix") == 0) {
+        CypkgDoctor(1);
+    } else if (strcmp(arg1, "info") == 0 && arg2 != NULL) {
+        const struct Pkg *p = PkgFind(arg2);
+        char ver[24], desc[96];
+        if (p != NULL) {
+            snprintf(buf, sizeof(buf), "%s %s - %s", p->name, p->ver, p->desc);
+            TermPrint(buf);
+            TermPrint(PkgInstalled(p->name) ? "status: installed (local data)"
+                                            : "status: not installed");
+        } else if (PkgRemoteFind(arg2, ver, sizeof(ver), desc, sizeof(desc))) {
+            snprintf(buf, sizeof(buf), "%s %s - %s", arg2, ver, desc);
+            TermPrint(buf);
+            TermPrint(PkgInstalled(arg2) ? "status: installed (remote index)"
+                                         : "status: available in remote index");
+        } else {
+            TermPrintf("cypkg: no such package: %s", arg2, "");
+        }
+    } else if (strcmp(arg1, "install") == 0 && arg2 != NULL) {
+        const struct Pkg *p = PkgFind(arg2);
+        char ver[24], desc[96];
+        if (PkgInstalled(arg2)) {
+            TermPrintf("%s is already installed", arg2, "");
+        } else if (p != NULL) {
+            PkgInstallOne(p->name, p->ver, p->desc, "local");
+            snprintf(buf, sizeof(buf), "installed %s %s (local data bundle)",
+                     p->name, p->ver);
             TermPrint(buf);
             printf("cybermode: cypkg install %s result=local-only\n", p->name);
+        } else if (PkgRemoteFind(arg2, ver, sizeof(ver), desc, sizeof(desc))) {
+            PkgInstallOne(arg2, ver, desc, "remote-index");
+            snprintf(buf, sizeof(buf), "installed %s %s (from remote index)",
+                     arg2, ver);
+            TermPrint(buf);
+            printf("cybermode: cypkg install %s result=remote-index\n", arg2);
+        } else {
+            TermPrintf("cypkg: no such package: %s (try cypkg update)", arg2, "");
+            printf("cybermode: cypkg install %s result=unknown\n", arg2);
         }
     } else if (strcmp(arg1, "remove") == 0 && arg2 != NULL) {
-        const struct Pkg *p = PkgFind(arg2);
-        if (p == NULL || !PkgInstalled(p->name)) {
+        if (!PkgInstalled(arg2)) {
             TermPrintf("cypkg: not installed: %s", arg2, "");
         } else {
             char manifest[128];
-            PkgSaveRegistry(p->name);
-            snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt", STORAGE_DIR, p->name);
+            /* keep registry entries that are not local or remote known */
+            FILE *f = fopen(PKG_PATH, "r");
+            char keep[32][48];
+            int n = 0;
+            if (f != NULL) {
+                char line[64];
+                while (fgets(line, sizeof(line), f) != NULL && n < 32) {
+                    line[strcspn(line, "\r\n")] = '\0';
+                    if (line[0] != '\0' && strcmp(line, arg2) != 0) {
+                        snprintf(keep[n], sizeof(keep[n]), "%.47s", line);
+                        n++;
+                    }
+                }
+                fclose(f);
+            }
+            f = fopen(PKG_PATH, "w");
+            if (f != NULL) {
+                for (i = 0; i < n; i++) fprintf(f, "%s\n", keep[i]);
+                fflush(f);
+                fsync(fileno(f));
+                fclose(f);
+            }
+            snprintf(manifest, sizeof(manifest), "%s/pkg-%s.txt", STORAGE_DIR, arg2);
             unlink(manifest);
-            TermPrintf("removed %s", p->name, "");
-            printf("cybermode: cypkg remove %s\n", p->name);
+            TermPrintf("removed %s", arg2, "");
+            printf("cybermode: cypkg remove %s\n", arg2);
         }
     } else {
-        TermPrint("usage: cypkg list|info <pkg>|install <pkg>|remove <pkg>");
+        TermPrint("usage: cypkg list|update|repo|doctor|fix");
+        TermPrint("       cypkg info|install|remove <pkg>");
     }
 }
+
 
 static int TermResolve(const char *arg, char *out, size_t len)
 {
@@ -2388,7 +3119,11 @@ static int TermResolve(const char *arg, char *out, size_t len)
         }
         if (out[0] == '\0') snprintf(out, len, "/");
     }
-    return strncmp(out, STORAGE_DIR, strlen(STORAGE_DIR)) == 0;
+    {
+        size_t sl = strlen(STORAGE_DIR);
+        return strncmp(out, STORAGE_DIR, sl) == 0 &&
+               (out[sl] == '\0' || out[sl] == '/');
+    }
 }
 
 static void TermLs(const char *arg)
@@ -2469,7 +3204,7 @@ static void TermPs(void)
     DIR *d = opendir("/proc");
     int shown = 0;
     int i;
-    TermPrint("  PID  NAME");
+    TermPrint("  pid  name");
     if (d != NULL) {
         struct dirent *e;
         while ((e = readdir(d)) != NULL && shown < 12) {
@@ -2492,6 +3227,202 @@ static void TermPs(void)
         }
     }
 }
+
+/* ---- V15 unix commands on native POSIX calls ---- */
+static void TermFileOp(const char *cmd, const char *arg1, const char *arg2)
+{
+    char path[160], path2[160];
+    struct stat st;
+    if (arg1 == NULL) {
+        TermPrintf("usage: %s <path>", cmd, "");
+        return;
+    }
+    if (!TermResolve(arg1, path, sizeof(path))) {
+        TermPrintf("%s: outside the storage jail", cmd, "");
+        return;
+    }
+    if (strcmp(cmd, "mkdir") == 0) {
+        if (mkdir(path, 0755) == 0) TermPrintf("created directory %s", arg1, "");
+        else TermPrintf("mkdir: cannot create %s", arg1, "");
+    } else if (strcmp(cmd, "rmdir") == 0) {
+        if (rmdir(path) == 0) TermPrintf("removed directory %s", arg1, "");
+        else TermPrintf("rmdir: cannot remove %s", arg1, "");
+    } else if (strcmp(cmd, "rm") == 0) {
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            TermPrint("rm: is a directory (use rmdir)");
+        } else if (unlink(path) == 0) {
+            TermPrintf("removed %s", arg1, "");
+        } else {
+            TermPrintf("rm: cannot remove %s", arg1, "");
+        }
+    } else if (strcmp(cmd, "touch") == 0) {
+        FILE *f = fopen(path, "a");
+        if (f != NULL) { fclose(f); TermPrintf("touched %s", arg1, ""); }
+        else TermPrintf("touch: cannot create %s", arg1, "");
+    } else if (strcmp(cmd, "cp") == 0 || strcmp(cmd, "mv") == 0) {
+        if (arg2 == NULL || !TermResolve(arg2, path2, sizeof(path2))) {
+            TermPrintf("usage: %s <src> <dst>", cmd, "");
+            return;
+        }
+        if (strcmp(cmd, "mv") == 0) {
+            if (rename(path, path2) == 0) TermPrintf("moved to %s", arg2, "");
+            else TermPrintf("mv: cannot move %s", arg1, "");
+        } else {
+            FILE *in = fopen(path, "rb");
+            FILE *out = in != NULL ? fopen(path2, "wb") : NULL;
+            char buf[512];
+            size_t r;
+            if (in == NULL || out == NULL) {
+                TermPrintf("cp: cannot copy %s", arg1, "");
+            } else {
+                while ((r = fread(buf, 1, sizeof(buf), in)) > 0) {
+                    fwrite(buf, 1, r, out);
+                }
+                TermPrintf("copied to %s", arg2, "");
+            }
+            if (in != NULL) fclose(in);
+            if (out != NULL) fclose(out);
+        }
+    }
+    printf("cybermode: terminal %s %s\n", cmd, arg1);
+}
+static void TermHeadTail(const char *cmd, const char *arg)
+{
+    char path[160];
+    FILE *f;
+    char lines[64][128];
+    int n = 0, i, start;
+    if (arg == NULL || !TermResolve(arg, path, sizeof(path))) {
+        TermPrintf("usage: %s <file>", cmd, "");
+        return;
+    }
+    f = fopen(path, "r");
+    if (f == NULL) {
+        TermPrintf("%s: cannot open file", cmd, "");
+        return;
+    }
+    while (fgets(lines[n % 64], 128, f) != NULL) {
+        lines[n % 64][strcspn(lines[n % 64], "\r\n")] = '\0';
+        n++;
+        if (strcmp(cmd, "head") == 0 && n >= 10) break;
+    }
+    fclose(f);
+    start = strcmp(cmd, "tail") == 0 && n > 10 ? n - 10 : 0;
+    for (i = start; i < n && i < start + 10; i++) {
+        TermPrint(lines[i % 64]);
+    }
+}
+static void TermGrepWc(const char *cmd, const char *arg1, const char *arg2)
+{
+    char path[160];
+    FILE *f;
+    char line[192];
+    long lines = 0, words = 0, bytes = 0;
+    int hits = 0;
+    const char *file = strcmp(cmd, "grep") == 0 ? arg2 : arg1;
+    if (file == NULL || (strcmp(cmd, "grep") == 0 && arg1 == NULL) ||
+        !TermResolve(file, path, sizeof(path))) {
+        TermPrintf("usage: %s %s", cmd, strcmp(cmd, "grep") == 0 ? "<text> <file>" : "<file>");
+        return;
+    }
+    f = fopen(path, "r");
+    if (f == NULL) {
+        TermPrintf("%s: cannot open file", cmd, "");
+        return;
+    }
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char *p;
+        int inWord = 0;
+        lines++;
+        bytes += (long)strlen(line);
+        for (p = line; *p != '\0'; p++) {
+            if (*p == ' ' || *p == '\t' || *p == '\n') inWord = 0;
+            else if (!inWord) { inWord = 1; words++; }
+        }
+        if (strcmp(cmd, "grep") == 0 && strstr(line, arg1) != NULL && hits < 12) {
+            line[strcspn(line, "\r\n")] = '\0';
+            TermPrint(line);
+            hits++;
+        }
+    }
+    fclose(f);
+    if (strcmp(cmd, "wc") == 0) {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%ld lines %ld words %ld bytes %s",
+                 lines, words, bytes, file);
+        TermPrint(buf);
+    } else if (hits == 0) {
+        TermPrint("(no matches)");
+    }
+}
+static void TermIfconfig(void)
+{
+    static const char *names[6] = {"eth0", "wlan0", "virtnet", "net0", "en0", "lo"};
+    int i, shown = 0;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) {
+        TermPrint("ifconfig: sockets unavailable (attach virtio-net in qemu)");
+        printf("cybermode: net ifconfig result=no-socket\n");
+        return;
+    }
+    for (i = 0; i < 6; i++) {
+        struct ifreq ifr;
+        char buf[160];
+        memset(&ifr, 0, sizeof(ifr));
+        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", names[i]);
+        if (ioctl(s, SIOCGIFADDR, &ifr) == 0) {
+            struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
+            snprintf(buf, sizeof(buf), "%s inet %s", names[i], inet_ntoa(sin->sin_addr));
+            TermPrint(buf);
+            shown++;
+            snprintf(g_netIp, sizeof(g_netIp), "%s", inet_ntoa(sin->sin_addr));
+        }
+    }
+    close(s);
+    if (shown == 0) {
+        TermPrint("no addressed interface found yet");
+        TermPrint("qemu needs: -netdev user,id=net0 -device virtio-net-device,netdev=net0");
+    }
+    TermPrint("gateway 10.0.2.2  dns 10.0.2.3  (qemu user networking)");
+    printf("cybermode: net ifconfig ifaces=%d ip=%s\n", shown, g_netIp);
+    if (shown > 0) g_netUp = 1;
+}
+static void TermPing(const char *arg)
+{
+    struct in_addr ip;
+    char buf[160];
+    int s;
+    struct timeval t0, t1;
+    if (arg == NULL) {
+        TermPrint("usage: ping <host>");
+        return;
+    }
+    if (!DnsResolve(arg, &ip)) {
+        TermPrintf("ping: cannot resolve %s", arg, "");
+        printf("cybermode: net ping %s result=dns-fail\n", arg);
+        return;
+    }
+    gettimeofday(&t0, NULL);
+    s = TcpConnectTimeout(ip, 80, 4);
+    if (s < 0) s = TcpConnectTimeout(ip, 53, 4);
+    gettimeofday(&t1, NULL);
+    if (s < 0) {
+        snprintf(buf, sizeof(buf), "ping %s (%s): no reply (tcp probe)",
+                 arg, inet_ntoa(ip));
+        TermPrint(buf);
+        printf("cybermode: net ping %s result=no-reply\n", arg);
+        return;
+    }
+    close(s);
+    snprintf(buf, sizeof(buf), "ping %s (%s): reply in %ld ms (tcp probe, icmp is filtered by slirp)",
+             arg, inet_ntoa(ip),
+             (long)((t1.tv_sec - t0.tv_sec) * 1000 +
+                    (t1.tv_usec - t0.tv_usec) / 1000));
+    TermPrint(buf);
+    g_netUp = 1;
+    printf("cybermode: net ping %s result=ok\n", arg);
+}
+
 static void TermExec(char *cmdline)
 {
     char *save = NULL;
@@ -2503,8 +3434,10 @@ static void TermExec(char *cmdline)
     printf("cybermode: terminal cmd=%s\n", cmd);
     if (strcmp(cmd, "help") == 0) {
         TermPrint("help ls cd pwd cat echo clear uname ps free df date");
-        TermPrint("whoami su exit cypkg version apps");
-        TermPrint("cypkg list|info|install|remove <pkg>");
+        TermPrint("mkdir rmdir rm touch cp mv head tail grep wc env");
+        TermPrint("id hostname uptime history which whoami su exit apps");
+        TermPrint("ifconfig netstat ping curl wget cypkg version");
+        TermPrint("cypkg list|update|repo|doctor|fix|info|install|remove");
     } else if (strcmp(cmd, "ls") == 0) {
         TermLs(arg1);
     } else if (strcmp(cmd, "pwd") == 0) {
@@ -2537,9 +3470,9 @@ static void TermExec(char *cmdline)
     } else if (strcmp(cmd, "clear") == 0) {
         g_termCount = 0;
     } else if (strcmp(cmd, "uname") == 0) {
-        TermPrint("Cybermode V14 OpenHarmony-5.0.3 LiteOS-A arm_virt cortex-a7");
+        TermPrint("cybermode v15 openharmony-5.0.3 liteos-a arm_virt cortex-a7");
     } else if (strcmp(cmd, "version") == 0) {
-        TermPrint("Cybermode V14 - OpenHarmony Small 5.0.3 - LiteOS-A");
+        TermPrint("cybermode v15 - openharmony small 5.0.3 - liteos-a");
     } else if (strcmp(cmd, "ps") == 0) {
         TermPs();
     } else if (strcmp(cmd, "free") == 0) {
@@ -2599,6 +3532,72 @@ static void TermExec(char *cmdline)
             snprintf(buf, sizeof(buf), "  %-12s %s", kAppNames[i],
                      g_running[i] ? "running" : "closed");
             TermPrint(buf);
+        }
+    } else if (strcmp(cmd, "mkdir") == 0 || strcmp(cmd, "rmdir") == 0 ||
+               strcmp(cmd, "rm") == 0 || strcmp(cmd, "touch") == 0 ||
+               strcmp(cmd, "cp") == 0 || strcmp(cmd, "mv") == 0) {
+        TermFileOp(cmd, arg1, arg2);
+    } else if (strcmp(cmd, "head") == 0 || strcmp(cmd, "tail") == 0) {
+        TermHeadTail(cmd, arg1);
+    } else if (strcmp(cmd, "grep") == 0 || strcmp(cmd, "wc") == 0) {
+        TermGrepWc(cmd, arg1, arg2);
+    } else if (strcmp(cmd, "env") == 0) {
+        TermPrint("HOME=/storage/data");
+        TermPrint("PATH=/bin:/usr/bin");
+        TermPrint("SHELL=/bin/cybermode-console");
+        TermPrint("TERM=cybermode");
+        TermPrint("HOSTNAME=cybermode");
+    } else if (strcmp(cmd, "id") == 0) {
+        TermPrint(g_termRoot ? "uid=0(root) gid=0(root) - simulated session"
+                             : "uid=1000(user) gid=1000(user)");
+    } else if (strcmp(cmd, "hostname") == 0) {
+        TermPrint("cybermode");
+    } else if (strcmp(cmd, "uptime") == 0) {
+        FILE *f = fopen("/proc/uptime", "r");
+        char line[96] = "";
+        if (f != NULL) {
+            if (fgets(line, sizeof(line), f) == NULL) line[0] = '\0';
+            fclose(f);
+        }
+        if (line[0] != '\0') {
+            char buf2[128];
+            snprintf(buf2, sizeof(buf2), "up %s seconds", strtok(line, " "));
+            TermPrint(buf2);
+        } else {
+            TermPrint("uptime unavailable (no /proc/uptime)");
+        }
+    } else if (strcmp(cmd, "history") == 0) {
+        int i;
+        for (i = 0; i < g_termHistCount; i++) {
+            char buf2[96];
+            snprintf(buf2, sizeof(buf2), "%d  %s", i + 1, g_termHist[i]);
+            TermPrint(buf2);
+        }
+        if (g_termHistCount == 0) TermPrint("(no history yet)");
+    } else if (strcmp(cmd, "which") == 0) {
+        static const char *known[] = {"ls","cd","pwd","cat","echo","clear","uname",
+            "ps","free","df","date","mkdir","rm","cp","mv","grep","wc","ping",
+            "curl","wget","ifconfig","netstat","cypkg","su","help", NULL};
+        int i, found = 0;
+        for (i = 0; known[i] != NULL; i++) {
+            if (arg1 != NULL && strcmp(arg1, known[i]) == 0) found = 1;
+        }
+        if (found) TermPrintf("/bin/%s (built-in)", arg1, "");
+        else TermPrintf("which: %s not found", arg1 != NULL ? arg1 : "", "");
+    } else if (strcmp(cmd, "ifconfig") == 0 || strcmp(cmd, "ip") == 0) {
+        TermIfconfig();
+    } else if (strcmp(cmd, "netstat") == 0) {
+        TermPrint("active sockets are opened on demand by curl/wget/browser");
+        TermIfconfig();
+    } else if (strcmp(cmd, "ping") == 0) {
+        TermPing(arg1);
+    } else if (strcmp(cmd, "curl") == 0 || strcmp(cmd, "wget") == 0) {
+        if (arg1 == NULL) {
+            TermPrintf("usage: %s http://host/path", cmd, "");
+        } else if (NetStartFetch(1, arg1)) {
+            TermPrintf("%s: fetching %s ...", cmd, arg1);
+        } else {
+            TermPrint("network busy, wait for the current fetch");
         }
     } else if (strcmp(cmd, "cypkg") == 0) {
         Cypkg(arg1, arg2);
@@ -2674,30 +3673,32 @@ static void TermKey(int code)
 /* ---- Browser: local cybermode:// pages, explicit offline boundary ---- */
 struct Page { const char *url; const char *title; const char *body[10]; };
 static const struct Page kPages[] = {
-    {"cybermode://home", "Cybermode Home",
-     {"Welcome to Cybermode V14.", "This browser renders local pages only:",
-      "the image has no network interface.", "",
-      "Try the links below, or type an address.", "", "", "", "", ""}},
-    {"cybermode://about", "About Cybermode",
-     {"Cybermode is a desktop for OpenHarmony", "Small 5.0.3 on LiteOS-A, QEMU ARM virt.",
-      "Ten built-in apps, overlapping windows,", "a Unix-style console and cypkg.", "", "", "", "", "", ""}},
-    {"cybermode://help", "Help",
-     {"Terminal: type help for Unix commands.", "cypkg installs local data bundles.",
-      "Files recognises .hap packages.", "Settings shows connectivity probe results.",
-      "F3 switches windows. Esc closes.", "", "", "", "", ""}},
-    {"cybermode://apps", "Apps",
-     {"Notes, Calculator, Files, Clock, System,", "Settings, Terminal, Browser, Calendar,",
-      "Tasks. Open them from START or the dock.", "", "", "", "", "", "", ""}},
+    {"cybermode://home", "cybermode home",
+     {"welcome to cybermode v15.", "this browser loads real http pages over virtio-net,",
+      "plus local cybermode:// pages. https needs tls.", "",
+      "try http://example.com or a link below.", "", "", "", "", ""}},
+    {"cybermode://about", "about cybermode",
+     {"cybermode is a desktop for openharmony", "small 5.0.3 on liteos-a, qemu arm virt.",
+      "ten built-in apps, overlapping windows,", "a unix console, real http and cypkg.", "", "", "", "", "", ""}},
+    {"cybermode://help", "help",
+     {"terminal: type help for unix commands.", "cypkg update fetches a package index over http.",
+      "files recognises .hap packages.", "settings shows the virtio-net link state.",
+      "f3 switches windows. esc closes.", "", "", "", "", ""}},
+    {"cybermode://apps", "apps",
+     {"notes, calculator, files, clock, system,", "settings, terminal, browser, calendar,",
+      "tasks. open them from start or the dock.", "", "", "", "", "", "", ""}},
 };
 #define PAGE_COUNT 4
-static char g_browseUrl[64] = "cybermode://home";
-static char g_browseAddr[64] = "cybermode://home";
+static char g_browseUrl[160] = "cybermode://home";
+static char g_browseAddr[160] = "cybermode://home";
 static int g_browseAddrLen = 16;
 static int g_browseEditing = 0;
-static char g_browseHist[16][64];
+static char g_browseHist[16][160];
 static int g_browseHistCount = 0;
 static int g_browseHistPos = -1;
 static int g_browseScroll = 0;
+static int g_browseWeb = 0;
+static char g_browseWebTitle[96] = "";
 static const struct Page *BrowseFind(const char *url)
 {
     int i;
@@ -2708,13 +3709,13 @@ static const struct Page *BrowseFind(const char *url)
 }
 static void BrowseGo(const char *url, int push)
 {
-    char norm[64];
+    char norm[160];
     if (strncmp(url, "cybermode://", 12) == 0) {
-        snprintf(norm, sizeof(norm), "%.63s", url);
+        snprintf(norm, sizeof(norm), "%.159s", url);
     } else if (strstr(url, "://") != NULL) {
-        snprintf(norm, sizeof(norm), "%.63s", url);
+        snprintf(norm, sizeof(norm), "%.159s", url);
     } else {
-        snprintf(norm, sizeof(norm), "cybermode://%.50s", url);
+        snprintf(norm, sizeof(norm), "cybermode://%.140s", url);
     }
     snprintf(g_browseUrl, sizeof(g_browseUrl), "%s", norm);
     snprintf(g_browseAddr, sizeof(g_browseAddr), "%s", norm);
@@ -2723,16 +3724,26 @@ static void BrowseGo(const char *url, int push)
     g_browseScroll = 0;
     if (push && g_browseHistCount < 16) {
         if (g_browseHistPos >= 0) g_browseHistCount = g_browseHistPos + 1;
-        snprintf(g_browseHist[g_browseHistCount], 64, "%s", norm);
+        snprintf(g_browseHist[g_browseHistCount], 160, "%s", norm);
         g_browseHistPos = g_browseHistCount;
         g_browseHistCount++;
     }
     if (BrowseFind(norm) != NULL) {
+        g_browseWeb = 0;
         printf("cybermode: browser open local=%s result=ok\n", norm);
     } else if (strncmp(norm, "cybermode://", 12) == 0) {
+        g_browseWeb = 0;
         printf("cybermode: browser open local=%s result=not-found\n", norm);
     } else {
-        printf("cybermode: browser open %s result=offline-unsupported\n", norm);
+        g_browseWeb = 1;
+        snprintf(g_browseWebTitle, sizeof(g_browseWebTitle), "loading...");
+        if (NetStartFetch(2, norm)) {
+            printf("cybermode: browser open %s result=fetching\n", norm);
+        } else {
+            snprintf(g_browseWebTitle, sizeof(g_browseWebTitle),
+                     "network busy, try again in a moment");
+            printf("cybermode: browser open %s result=busy\n", norm);
+        }
     }
 }
 static void BrowserKey(int code)
@@ -2759,12 +3770,43 @@ static void BrowserKey(int code)
                 g_browseAddr[0] = '\0';
                 g_browseAddrLen = 0;
             }
-            if (g_browseAddrLen < 62) {
+            if (g_browseAddrLen < 158) {
                 g_browseAddr[g_browseAddrLen++] = c;
                 g_browseAddr[g_browseAddrLen] = '\0';
             }
         }
     }
+}
+
+
+/* apply a finished background fetch on the main thread */
+static void PollNetJob(void)
+{
+    int i;
+    if (!g_netDone) return;
+    g_netDone = 0;
+    if (g_netKind == 2) {
+        snprintf(g_browseWebTitle, sizeof(g_browseWebTitle), "%.90s", g_netStatus);
+        g_browseScroll = 0;
+        printf("cybermode: browser web done %s lines=%d\n", g_netStatus, g_netOutCount);
+    } else if (g_netKind == 3) {
+        TermPrintf("cypkg: %s", g_netStatus, "");
+        if (strncmp(g_netStatus, "http 200", 8) == 0) {
+            TermPrint("cypkg: index saved - run cypkg list");
+            printf("cybermode: cypkg update result=ok\n");
+        } else {
+            TermPrint("cypkg: update failed - check network or repo url");
+            TermPrint("cypkg: https needs tls; set an http repo:");
+            TermPrint("  cypkg repo http://host/cypkg-index.txt");
+            printf("cybermode: cypkg update result=failed\n");
+        }
+    } else {
+        for (i = 0; i < g_netOutCount && i < 24; i++) {
+            TermPrint(g_netOut[i]);
+        }
+        TermPrintf("[%s]", g_netStatus, "");
+    }
+    g_fullDirty = 1;
 }
 
 /* ---- Calendar ---- */
@@ -2878,25 +3920,25 @@ static void TasksKey(int code)
 #define SHORTCUT_W 196
 #define SHORTCUT_H 56
 
-static const char *kAppNames[APP_COUNT] = {"NOTES",  "CALCULATOR", "FILES",   "CLOCK",
-                                           "SYSTEM", "SETTINGS",   "TERMINAL", "BROWSER",
-                                           "CALENDAR", "TASKS"};
-static const char *kAppShort[APP_COUNT] = {"NOTES", "CALC", "FILES", "CLOCK", "SYSTEM",
-                                           "CONFIG", "TERM", "WEB", "CAL", "TASKS"};
-static const char *kAppTags[APP_COUNT] = {"TEXT", "MATH", "DATA", "TIME", "ABOUT",
-                                          "SETUP", "UNIX", "LOCAL", "MONTH", "TODO"};
+static const char *kAppNames[APP_COUNT] = {"Notes",  "Calculator", "Files",   "Clock",
+                                           "System", "Settings",   "Terminal", "Browser",
+                                           "Calendar", "Tasks"};
+static const char *kAppShort[APP_COUNT] = {"notes", "calc", "files", "clock", "system",
+                                           "config", "term", "web", "cal", "tasks"};
+static const char *kAppTags[APP_COUNT] = {"text", "math", "data", "time", "about",
+                                          "setup", "unix", "http web", "month", "todo"};
 static const int kPinned[SHORTCUT_COUNT] = {6, 7, 0, 2, 9, 5};
 static const char *kAppHints[APP_COUNT] = {
-    "TYPE TO WRITE - ENTER NEW LINE - BACKSPACE DELETE",
-    "CLICK THE KEYS OR TYPE NUMBERS AND OPERATORS",
-    "CLICK A FOLDER TO OPEN IT, A FILE TO PREVIEW IT",
-    "TIME FROM THE PL031 RTC - CAIRO RULES",
-    "READ ONLY - SYSTEM FACTS FROM THE BOARD",
-    "CLICK A VALUE TO CHANGE IT - SAVED AT ONCE",
-    "TYPE HELP - UNIX COMMANDS ON LOCAL FILES",
-    "CYBERMODE:// PAGES - OFFLINE LOCAL VIEWER",
-    "ARROWS OR BUTTONS CHANGE MONTH",
-    "TYPE A TASK - ENTER ADDS - CLICK DONE"
+    "type to write - enter new line - backspace deletes",
+    "click the keys or type numbers and operators",
+    "click a folder to open it, a file to preview it",
+    "time from the pl031 rtc - cairo rules",
+    "read only - system facts from the board",
+    "click a value to change it - saved at once",
+    "type help - unix commands, network and cypkg",
+    "http web pages and cybermode:// local pages",
+    "arrows or buttons change month",
+    "type a task - enter adds - click done"
 };
 
 /* settings rows: accent (3 choices), clock format (2), desktop cards (2) */
@@ -3400,7 +4442,7 @@ static void DrawCross(int x, int y, int s, uint32_t color)
 
 static void DrawStatusBar(void)
 {
-    const char *title = g_focus < 0 ? "DESKTOP" : kAppNames[g_focus];
+    const char *title = g_focus < 0 ? "desktop" : kAppNames[g_focus];
     char line[64];
     int running = 0;
     int i;
@@ -3415,18 +4457,18 @@ static void DrawStatusBar(void)
     FillRect(0, STATUS_H - 2, 220, 2, C_ACCENT);
     DrawMark(14, 8, 16, C_ACCENT, C_BG2);
     DrawText("CYBERMODE", 38, 9, 2, 3, C_ACCENT);
-    Panel(156, 5, TextWidth("V14", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
-    DrawText("V14", 165, 9, 2, 3, C_TEXT);
+    Panel(156, 5, TextWidth("v15", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
+    DrawText("v15", 165, 9, 2, 3, C_TEXT);
     FillRect(214, 9, 1, 14, C_EDGE);
     Panel(224, 5, TextWidth(title, 2, 3) + 24, 21, 7, C_PANEL, C_EDGE_HI);
     FillCircle(237, 15, 3, g_focus < 0 ? C_ACCENT : kAppColor[g_focus]);
     DrawText(title, 248, 9, 2, 3, C_TEXT);
     /* real system facts in the middle, refreshed quietly by the main loop */
     if (g_memOk) {
-        snprintf(line, sizeof(line), "RAM FREE %lu MB", g_memFreeKb / 1024);
+        snprintf(line, sizeof(line), "ram free %lu MB", g_memFreeKb / 1024);
         DrawText(line, 420, 9, 2, 2, C_MUTED);
     }
-    snprintf(line, sizeof(line), "%d RUNNING", running);
+    snprintf(line, sizeof(line), "%d running", running);
     DrawText(line, 640, 9, 2, 1, running > 0 ? C_ACCENT : C_DIM);
     /* the clock on the right is an overlay: DrawOverlays() paints it */
 }
@@ -3450,7 +4492,7 @@ static void DrawTaskbar(void)
     FillRoundRect(s.x, s.y, s.w, s.h, 10, pressed ? C_ACCENT_D : (hot ? C_TILE_HI : C_TILE));
     FillRect(s.x + 1, s.y + 1, s.w - 2, 1, hot ? C_ACCENT : C_EDGE_HI);
     DrawMark(s.x + 10, s.y + 10, 16, hot ? C_TEXT : C_ACCENT, pressed ? C_ACCENT_D : C_TILE);
-    DrawText("START", s.x + 34, s.y + 11, 2, 3, hot ? C_TEXT : C_MUTED);
+    DrawText("start", s.x + 34, s.y + 11, 2, 3, hot ? C_TEXT : C_MUTED);
 
     /* the dock: all six apps, always. A filled dot means running, a hollow
      * dot minimised, a pill behind the icon means it is the active window. */
@@ -3484,8 +4526,8 @@ static void DrawTaskbar(void)
 
     snprintf(line, sizeof(line), "%.14s", g_status);
     DrawText(line, 612, TASKBAR_Y + 17, 2, 2, C_ACCENT_TEXT);
-    DrawTextRight("V14 ARM VIRT", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
-    snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "NO INPUT");
+    DrawTextRight("v15 arm virt", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
+    snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "no input");
     DrawTextRight(line, WIDTH - MARGIN, TASKBAR_Y + 26, 2, 3, C_DIM);
 }
 
@@ -3503,14 +4545,14 @@ static void DrawStartMenu(void)
     FillCircle(m.x + 34, m.y + 34, 20, C_ACCENT_D);
     RingCircle(m.x + 34, m.y + 34, 20, 2, C_ACCENT);
     DrawMark(m.x + 22, m.y + 22, 24, C_TEXT, C_ACCENT_D);
-    DrawText("CYBERMODE V14", m.x + 66, m.y + 16, 3, 3, C_TEXT);
-    DrawText("OHOS 5.0.3 LITEOS-A", m.x + 66, m.y + 40, 2, 2, C_MUTED);
+    DrawText("cybermode v15", m.x + 66, m.y + 16, 3, 3, C_TEXT);
+    DrawText("ohos 5.0.3 liteos-a", m.x + 66, m.y + 40, 2, 2, C_MUTED);
     snprintf(head, sizeof(head), "%d APPS", APP_COUNT);
     Panel(m.x + m.w - 132, m.y + 16, 112, 30, 10, C_PANEL_HI, C_EDGE_HI);
     DrawTextCentered(head, m.x + m.w - 76, m.y + 24, 2, 2, C_ACCENT);
     /* search box: type to filter, Enter opens the first match */
     Panel(m.x + m.w - 232, m.y + 48, 216, 24, 8, C_PANEL, C_EDGE_HI);
-    DrawText(g_searchLen ? g_search : "TYPE TO SEARCH", m.x + m.w - 220, m.y + 53, 2, 2,
+    DrawText(g_searchLen ? g_search : "type to search", m.x + m.w - 220, m.y + 53, 2, 2,
              g_searchLen ? C_TEXT : C_DIM);
     FillRect(m.x + 16, m.y + MENU_HEAD - 8, m.w - 32, 1, C_EDGE);
     /* app grid */
@@ -3636,7 +4678,7 @@ static void DrawHome(void)
         DrawText("CYBERMODE", hx + 82, hy + 18, 4, 4, C_TEXT);
         Panel(hx + 82 + TextWidth("CYBERMODE", 4, 4) + 14, hy + 20, 62, 26, 8, C_ACCENT_D,
               C_ACCENT);
-        DrawTextCentered("V14", hx + 82 + TextWidth("CYBERMODE", 4, 4) + 45, hy + 26, 2, 3,
+        DrawTextCentered("v15", hx + 82 + TextWidth("CYBERMODE", 4, 4) + 45, hy + 26, 2, 3,
                          C_TEXT);
         if (now > 1600000000) {
             CairoNow(now, &lt, NULL);
@@ -3644,7 +4686,7 @@ static void DrawHome(void)
                      lt.tm_mday, kMon[lt.tm_mon % 12], lt.tm_year + 1900);
             DrawText(line, hx + 84, hy + 58, 2, 3, C_MUTED);
         }
-        DrawText("MULTITASKING WINDOWS", hx + 84, hy + 80, 2, 2,
+        DrawText("multitasking windows", hx + 84, hy + 80, 2, 2,
                  C_DIM);
         for (i = 0; i < 6; i++) {
             DrawAppIconTile(i, hx + hw - 236 + i * 38, hy + 58, 30, 0, 0);
@@ -3653,7 +4695,7 @@ static void DrawHome(void)
 
     /* live widgets; Settings can hide them */
     if (g_showCards) {
-        static const char *titles[3] = {"SYSTEM", "DISPLAY", "INPUT"};
+        static const char *titles[3] = {"system", "display", "input"};
         for (i = 0; i < 3; i++) {
             int cx = 236 + i * 238;
             int cy = 168;
@@ -3666,8 +4708,8 @@ static void DrawHome(void)
             FillCircle(cx + w - 20, cy + 22, 2, C_PANEL);
             DrawText(titles[i], cx + 16, cy + 14, 2, 3, kAppColor[i]);
             if (i == 0) {
-                DrawText("OPENHARMONY 5.0.3", cx + 16, cy + 40, 2, 2, C_TEXT);
-                DrawText("LITEOS-A CORTEX-A7", cx + 16, cy + 60, 2, 2, C_MUTED);
+                DrawText("openharmony 5.0.3", cx + 16, cy + 40, 2, 2, C_TEXT);
+                DrawText("liteos-a cortex-a7", cx + 16, cy + 60, 2, 2, C_MUTED);
                 if (g_memOk) {
                     snprintf(line, sizeof(line), "RAM %lu/%lu MB", g_memFreeKb / 1024,
                              g_memTotalKb / 1024);
@@ -3675,13 +4717,13 @@ static void DrawHome(void)
                 }
             } else if (i == 1) {
                 DrawText("960 X 480 X 32", cx + 16, cy + 40, 2, 2, C_TEXT);
-                DrawText("VIRTIO-GPU FB", cx + 16, cy + 60, 2, 2, C_MUTED);
-                DrawText("OFF-SCREEN FRAME", cx + 16, cy + 84, 2, 2, C_ACCENT_TEXT);
+                DrawText("virtio-gpu fb", cx + 16, cy + 60, 2, 2, C_MUTED);
+                DrawText("off-screen frame", cx + 16, cy + 84, 2, 2, C_ACCENT_TEXT);
             } else {
-                DrawText("TABLET + KEYBOARD", cx + 16, cy + 40, 2, 2, C_TEXT);
+                DrawText("tablet + keyboard", cx + 16, cy + 40, 2, 2, C_TEXT);
                 snprintf(line, sizeof(line), "EVENTS %06d", g_events);
                 DrawText(line, cx + 16, cy + 60, 2, 2, C_MUTED);
-                DrawText(g_inputFd >= 0 ? "INPUT READY" : "NO INPUT DEVICE", cx + 16, cy + 84,
+                DrawText(g_inputFd >= 0 ? "input ready" : "no input device", cx + 16, cy + 84,
                          2, 2, C_ACCENT_D);
             }
         }
@@ -3695,22 +4737,22 @@ static void DrawHome(void)
         int gh = 104;
         Shadow(gx, gy, gw, gh, 14);
         GlassPanel(gx, gy, gw, gh, 14, C_GLASS, 200, C_EDGE);
-        DrawText("WINDOW CONTROLS", gx + 18, gy + 14, 2, 3, C_ACCENT);
-        DrawText("DRAG, RESIZE, STACK - F3 SWITCHES WINDOWS", gx + 18, gy + 34, 2, 2, C_DIM);
+        DrawText("window controls", gx + 18, gy + 14, 2, 3, C_ACCENT);
+        DrawText("drag, resize, stack - f3 switches windows", gx + 18, gy + 34, 2, 2, C_DIM);
         /* minimise */
         Panel(gx + 18, gy + 56, 44, 28, 8, C_TILE, C_EDGE_HI);
         FillRect(gx + 30, gy + 74, 20, 3, C_TEXT);
-        DrawText("MINIMIZE", gx + 72, gy + 64, 2, 2, C_TEXT);
+        DrawText("minimize", gx + 72, gy + 64, 2, 2, C_TEXT);
         /* maximise */
         Panel(gx + 196, gy + 56, 44, 28, 8, C_TILE, C_EDGE_HI);
         Panel(gx + 208, gy + 63, 20, 14, 2, C_TILE, C_TEXT);
-        DrawText("MAXIMIZE", gx + 250, gy + 64, 2, 2, C_TEXT);
+        DrawText("maximize", gx + 250, gy + 64, 2, 2, C_TEXT);
         /* exit */
         Panel(gx + 374, gy + 56, 44, 28, 8, C_DANGER_D, C_DANGER);
         DrawCross(gx + 388, gy + 63, 16, C_TEXT);
-        DrawText("EXIT APP", gx + 428, gy + 64, 2, 2, C_TEXT);
+        DrawText("exit app", gx + 428, gy + 64, 2, 2, C_TEXT);
     }
-    DrawText("START, DOCK OR KEYS 1-0 OPEN APPS - F3 SWITCH", 236, 416, 2, 2, C_DIM);
+    DrawText("start, dock or keys 1-0 open apps - f3 switches", 236, 416, 2, 2, C_DIM);
     {
         struct Rect b = SurpriseBadgeRect();
         int hot = (g_hitKind == HIT_SURPRISE);
@@ -3719,7 +4761,7 @@ static void DrawHome(void)
               hot ? C_ACCENT : C_EDGE_HI);
         DrawMark(b.x + 8, b.y + 7 + (pressed ? 1 : 0), 16, hot ? C_TEXT : C_ACCENT,
                  pressed ? C_ACCENT_D : C_PANEL);
-        DrawText("V14", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
+        DrawText("v15", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
     }
 }
 
@@ -3792,7 +4834,7 @@ static void DrawWindowChrome(int app)
              app == g_focus ? C_TEXT : C_MUTED);
     DrawText(kAppTags[app], g_winX + 52, g_winY + 27, 2, 2, C_DIM);
     if (g_winMax) {
-        DrawText("MAXIMIZED", g_winX + 52 + TextWidth(kAppNames[app], 2, 3) + 18,
+        DrawText("maximized", g_winX + 52 + TextWidth(kAppNames[app], 2, 3) + 18,
                  g_winY + 9, 2, 2, kAppColor[app]);
     }
 
@@ -3805,7 +4847,7 @@ static void DrawWindowChrome(int app)
 
     FillRect(CX, g_winY + WIN_H - 38, CW, 1, C_EDGE);
     DrawText(kAppHints[app], CX, g_winY + WIN_H - 24, 2, 2, C_DIM);
-    DrawWindowButton(ExitRect(), HIT_EXIT, "EXIT APP");
+    DrawWindowButton(ExitRect(), HIT_EXIT, "exit app");
     if (!g_winMax) {
         /* resize grip: three diagonal strokes in the bottom-right corner */
         int gx = g_winX + WIN_W - 16;
@@ -3858,8 +4900,8 @@ static void DrawNotesScreen(void)
     char line[NOTES_WRAP + 8];
     char foot[64];
 
-    DrawText("/STORAGE/DATA/NOTES.TXT", CX, CY + 2, 2, 2, C_ACCENT);
-    DrawChip(CX + CW - 108, CY - 4, "AUTOSAVE", C_ACCENT_D);
+    DrawText("/storage/data/notes.txt", CX, CY + 2, 2, 2, C_ACCENT);
+    DrawChip(CX + CW - 108, CY - 4, "autosave", C_ACCENT_D);
     FillRect(CX + 42, NOTES_TOP - 4, 1, NOTES_BOTTOM - NOTES_TOP + 8, C_EDGE);
     FillRect(CX, CY + 24, CW, 1, C_EDGE);
 
@@ -3909,12 +4951,12 @@ static void DrawNotesScreen(void)
     }
 
     if (g_notesLen == 0) {
-        DrawText("START TYPING TO WRITE A NOTE", CX + 52, NOTES_TOP, 2, 3, C_MUTED);
+        DrawText("start typing to write a note", CX + 52, NOTES_TOP, 2, 3, C_MUTED);
     }
     if (skip > 0) {
         snprintf(foot, sizeof(foot), "LAST %d OF %d LINES", visible, total);
     } else if (total == 1) {
-        snprintf(foot, sizeof(foot), "1 LINE");
+        snprintf(foot, sizeof(foot), "1 line");
     } else {
         snprintf(foot, sizeof(foot), "%d LINES", total);
     }
@@ -3933,7 +4975,7 @@ static void DrawCalculatorScreen(void)
     int col;
 
     Panel(CX, CY, CW, 54, 10, C_PANEL_HI, C_EDGE);
-    DrawText("RESULT", CX + 14, CY + 6, 2, 2, C_ACCENT);
+    DrawText("result", CX + 14, CY + 6, 2, 2, C_ACCENT);
     DrawTextRight(g_calcDisplay, CX + CW - 16, CY + 14, 4, 5, C_TEXT);
     if (g_calcPending != 0) {
         char pend[24];
@@ -4025,13 +5067,13 @@ static void DrawFilesScreen(void)
         int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_LIST);
         DrawText(g_filePreviewName, CX, CY + 2, 2, 2, C_ACCENT);
         Panel(b.x, b.y, b.w, b.h, 8, hot ? C_TILE_HI : C_PANEL_HI, hot ? C_ACCENT : C_EDGE);
-        DrawTextCentered("LIST", b.x + b.w / 2, b.y + 7, 2, 3, hot ? C_ACCENT : C_TEXT);
+        DrawTextCentered("list", b.x + b.w / 2, b.y + 7, 2, 3, hot ? C_ACCENT : C_TEXT);
         if (IsHapName(g_filePreviewName)) {
             struct Rect hb = HapInstallRect();
             int hhot = (g_hitApp == g_drawApp && g_hitKind == HIT_HAP);
             Panel(hb.x, hb.y, hb.w, hb.h, 8, hhot ? C_ACCENT_D : C_TILE,
                   hhot ? C_ACCENT : C_WARN);
-            DrawTextInRect("INSTALL", hb, 0, 2, hhot ? C_TEXT : C_WARN);
+            DrawTextInRect("install", hb, 0, 2, hhot ? C_TEXT : C_WARN);
         }
         FillRect(CX, CY + 28, CW, 1, C_EDGE);
         {
@@ -4070,7 +5112,7 @@ static void DrawFilesScreen(void)
                 DrawText(buf, CX + 4, y, 2, 2, C_TEXT);
             }
             if (g_filePreviewLen == 0) {
-                DrawText("FILE IS EMPTY", CX + 4, CY + 38, 2, 3, C_MUTED);
+                DrawText("file is empty", CX + 4, CY + 38, 2, 3, C_MUTED);
             }
         }
         {
@@ -4078,11 +5120,11 @@ static void DrawFilesScreen(void)
             int fit = ((CONTENT_BOTTOM - 30) - (CY + 38)) / 18 + 1;
             char note[48];
             if (g_filePreviewLen + 1 >= sizeof(g_filePreview)) {
-                snprintf(note, sizeof(note), "PREVIEW CAPPED AT 2KB");
+                snprintf(note, sizeof(note), "preview capped at 2kb");
             } else if (total > fit) {
                 snprintf(note, sizeof(note), "FIRST %d OF %d LINES", fit, total);
             } else if (total == 1) {
-                snprintf(note, sizeof(note), "1 LINE");
+                snprintf(note, sizeof(note), "1 line");
             } else {
                 snprintf(note, sizeof(note), "%d LINES", total);
             }
@@ -4106,7 +5148,7 @@ static void DrawFilesScreen(void)
     DrawTextRight(line, CX + CW, CY + 2, 2, 2, C_MUTED);
     FillRect(CX, CY + 26, CW, 1, C_EDGE);
     if (!g_filesAvailable) {
-        DrawText("STORAGE FOLDER IS UNAVAILABLE", CX + 4, CY + 40, 2, 3, C_WARN);
+        DrawText("storage folder is unavailable", CX + 4, CY + 40, 2, 3, C_WARN);
         return;
     }
     {
@@ -4124,7 +5166,7 @@ static void DrawFilesScreen(void)
         snprintf(line, sizeof(line), "%.60s", g_fileNames[idx]);
         DrawText(line, r.x + 42, r.y + 7, 2, 2, hot ? C_ACCENT : C_TEXT);
         if (g_fileTypes[idx] == 'D') {
-            DrawTextRight("DIR", r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
+            DrawTextRight("dir", r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
         } else if (g_fileTypes[idx] == 'H') {
             snprintf(line, sizeof(line), "HAP %u B", g_fileSizes[idx]);
             DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_WARN);
@@ -4141,11 +5183,11 @@ static void DrawFilesScreen(void)
         }
     }
     if (row == 0) {
-        DrawText("NO FILES YET - THE NOTES APP SAVES HERE", CX + 4, CY + 40, 2, 3, C_MUTED);
+        DrawText("no files yet - the notes app saves here", CX + 4, CY + 40, 2, 3, C_MUTED);
     }
     FillRect(CX, CONTENT_BOTTOM - 22, CW, 1, C_EDGE);
-    DrawText("TEXT PREVIEW UP TO 2KB", CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
-    DrawTextRight("STORAGE READY", CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_ACCENT_TEXT);
+    DrawText("text preview up to 2kb", CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
+    DrawTextRight("storage ready", CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_ACCENT_TEXT);
 }
 
 static void DrawClockScreen(void)
@@ -4189,8 +5231,8 @@ static void DrawClockScreen(void)
     }
 
     Panel(CX, CY, 380, CH, 12, C_PANEL_HI, C_EDGE);
-    DrawText("CAIRO", CX + 16, CY + 12, 2, 3, C_ACCENT);
-    DrawTextRight("ANALOG", CX + 364, CY + 12, 2, 2, C_DIM);
+    DrawText("cairo", CX + 16, CY + 12, 2, 3, C_ACCENT);
+    DrawTextRight("analog", CX + 364, CY + 12, 2, 2, C_DIM);
     RingCircle(cx, cy, r, 2, C_EDGE_HI);
     RingCircle(cx, cy, r - 10, 1, C_EDGE);
     /* hour ticks */
@@ -4217,7 +5259,7 @@ static void DrawClockScreen(void)
                   cy - (r - 16) * CosDeg(secDeg) / 1024, 2, C_DANGER);
         FillCircle(cx, cy, 6, C_ACCENT);
     }
-    DrawTextCentered("CAIRO LOCAL TIME", cx, CY + CH - 26, 2, 2, C_DIM);
+    DrawTextCentered("cairo local time", cx, CY + CH - 26, 2, 2, C_DIM);
 
     Panel(CX + 396, CY, CW - 396, CH, 12, C_PANEL_HI, C_EDGE);
     DrawText("UTC", CX + 412, CY + 12, 2, 2, C_ACCENT);
@@ -4229,15 +5271,15 @@ static void DrawClockScreen(void)
              kMon[gt.tm_mon % 12], gt.tm_year + 1900);
     DrawTextCentered(line, CX + 396 + (CW - 396) / 2, CY + 104, 2, 3, C_MUTED);
     FillRect(CX + 408, CY + 126, CW - 420, 1, C_EDGE);
-    DrawText("LOCAL OFFSET", CX + 412, CY + 138, 2, 2, C_MUTED);
+    DrawText("local offset", CX + 412, CY + 138, 2, 2, C_MUTED);
     snprintf(line, sizeof(line), "UTC+%d", off / 3600);
     DrawTextRight(line, CX + CW - 16, CY + 138, 2, 2, C_TEXT);
-    DrawText("DAYLIGHT SAVING", CX + 412, CY + 162, 2, 2, C_MUTED);
-    DrawTextRight((off == CAIRO_DST_OFFSET) ? "ACTIVE" : "NOT ACTIVE", CX + CW - 16, CY + 162, 2,
+    DrawText("daylight saving", CX + 412, CY + 162, 2, 2, C_MUTED);
+    DrawTextRight((off == CAIRO_DST_OFFSET) ? "active" : "not active", CX + CW - 16, CY + 162, 2,
                   2, C_TEXT);
-    DrawText("TIME SOURCE", CX + 412, CY + 186, 2, 2, C_MUTED);
-    DrawTextRight("PL031 + CAIRO", CX + CW - 16, CY + 186, 2, 2, C_TEXT);
-    DrawText("EPOCH", CX + 412, CY + 210, 2, 2, C_MUTED);
+    DrawText("time source", CX + 412, CY + 186, 2, 2, C_MUTED);
+    DrawTextRight("pl031 + cairo", CX + CW - 16, CY + 186, 2, 2, C_TEXT);
+    DrawText("epoch", CX + 412, CY + 210, 2, 2, C_MUTED);
     snprintf(line, sizeof(line), "%lu", (unsigned long)utc);
     DrawTextRight(line, CX + CW - 16, CY + 210, 2, 2, C_TEXT);
 }
@@ -4245,8 +5287,8 @@ static void DrawClockScreen(void)
 static void DrawSystemScreen(void)
 {
     static const char *labels[9] = {
-        "OPERATING SYSTEM", "KERNEL", "BOARD", "PROCESSOR", "MEMORY",
-        "DISPLAY", "FRAMEBUFFER", "INPUT", "UPTIME"
+        "operating system", "kernel", "board", "processor", "memory",
+        "display", "framebuffer", "input", "uptime"
     };
     char mem[32];
     char up[32];
@@ -4266,17 +5308,17 @@ static void DrawSystemScreen(void)
     } else if (g_uptimeOk) {
         snprintf(up, sizeof(up), "%lu H %02lu MIN", g_uptimeSec / 3600, (g_uptimeSec / 60) % 60);
     } else {
-        snprintf(up, sizeof(up), "UNKNOWN");
+        snprintf(up, sizeof(up), "unknown");
     }
 
-    values[0] = "OPENHARMONY 5.0.3 SMALL";
-    values[1] = "LITEOS-A 3.0";
-    values[2] = "QEMU ARM VIRT";
-    values[3] = "CORTEX-A7 X 1";
+    values[0] = "openharmony 5.0.3 small";
+    values[1] = "liteos-a 3.0";
+    values[2] = "qemu arm virt";
+    values[3] = "cortex-a7 x 1";
     values[4] = mem;
     values[5] = "960 X 480 X 32";
-    values[6] = "DIRECT MMAP /DEV/FB0";
-    values[7] = "VIRTIO TABLET + KEYBOARD";
+    values[6] = "direct mmap /dev/fb0";
+    values[7] = "virtio tablet + keyboard";
     values[8] = up;
 
     Panel(CX, CY, CW, CH, 12, C_PANEL_HI, C_EDGE);
@@ -4290,12 +5332,12 @@ static void DrawSystemScreen(void)
     }
     FillRect(split, CY + 12, 1, CH - 24, C_EDGE);
     DrawAppIcon(4, split + 56, CY + 18, 64, C_ACCENT_D, C_PANEL_HI);
-    DrawTextCentered("CYBERMODE V14", split + 96, CY + 92, 2, 3, C_TEXT);
+    DrawTextCentered("cybermode v15", split + 96, CY + 92, 2, 3, C_TEXT);
     snprintf(up, sizeof(up), "%d BUILT-IN APPS", APP_COUNT);
     DrawTextCentered(up, split + 96, CY + 114, 2, 2, C_MUTED);
-    DrawTextCentered("GITHUB ACTIONS BUILD", split + 96, CY + 134, 2, 2, C_DIM);
-    DrawTextCentered("QEMU VERIFIED BUILD", split + 96, CY + 154, 2, 2, C_DIM);
-    DrawTextCentered("DIRECT FRAMEBUFFER", split + 96, CY + CH - 26, 2, 2, C_DIM);
+    DrawTextCentered("github actions build", split + 96, CY + 134, 2, 2, C_DIM);
+    DrawTextCentered("qemu verified build", split + 96, CY + 154, 2, 2, C_DIM);
+    DrawTextCentered("direct framebuffer", split + 96, CY + CH - 26, 2, 2, C_DIM);
 }
 
 
@@ -4326,11 +5368,11 @@ static void DrawSettingRow(int row, const char *label, const char *hint, const c
 
 static void DrawSettingsScreen(void)
 {
-    static const char *accentOpts[3] = {"BLUE", "AMBER", "GREEN"};
-    static const char *clockOpts[2] = {"24 HOUR", "12 HOUR"};
-    static const char *cardOpts[2] = {"SHOW", "HIDE"};
-    static const char *onOff[2] = {"OFF", "ON"};
-    static const char *tabs[2] = {"GENERAL", "CONNECTIVITY"};
+    static const char *accentOpts[3] = {"blue", "amber", "green"};
+    static const char *clockOpts[2] = {"24 hour", "12 hour"};
+    static const char *cardOpts[2] = {"show", "hide"};
+    static const char *onOff[2] = {"off", "ON"};
+    static const char *tabs[2] = {"general", "connectivity"};
     char line[96];
     int i;
     int y = CY + 44 + 3 * SETTING_ROW_H;
@@ -4345,38 +5387,38 @@ static void DrawSettingsScreen(void)
     }
 
     if (g_settingsTab == 0) {
-        DrawSettingRow(0, "ACCENT COLOUR", "USED EVERYWHERE", accentOpts, 0, 3, g_accentSel, 1);
-        DrawSettingRow(1, "CLOCK FORMAT", "HEADER AND CLOCK APP", clockOpts, 3, 2,
+        DrawSettingRow(0, "accent colour", "used everywhere", accentOpts, 0, 3, g_accentSel, 1);
+        DrawSettingRow(1, "clock format", "header and clock app", clockOpts, 3, 2,
                        g_clock24 ? 0 : 1, 1);
-        DrawSettingRow(2, "DESKTOP CARDS", "QUICK FACTS ON DESKTOP", cardOpts, 5, 2,
+        DrawSettingRow(2, "desktop cards", "quick facts on desktop", cardOpts, 5, 2,
                        g_showCards ? 0 : 1, 1);
         FillRect(CX + 16, y + 2, CW - 32, 1, C_EDGE);
-        DrawText("SAVED TO /STORAGE/DATA/SETTINGS.TXT", CX + 16, y + 12, 2, 2, C_MUTED);
+        DrawText("saved to /storage/data/settings.txt", CX + 16, y + 12, 2, 2, C_MUTED);
         snprintf(line, sizeof(line), "ACCENT %s - CLOCK %s - CARDS %s",
                  accentOpts[g_accentSel], g_clock24 ? "24H" : "12H",
-                 g_showCards ? "SHOWN" : "HIDDEN");
+                 g_showCards ? "shown" : "hidden");
         DrawText(line, CX + 16, y + 32, 2, 2, C_ACCENT_TEXT);
         FillRoundRect(CX + CW - 132, y + 8, 116, 34, 8, C_ACCENT);
         DrawTextCentered(accentOpts[g_accentSel], CX + CW - 74, y + 17, 2, 3, C_BG);
     } else {
-        DrawSettingRow(0, "WI-FI PREFERENCE",
-                       g_wifiHw ? "RADIO DETECTED" : "NO RADIO - SAVED ONLY",
+        DrawSettingRow(0, "wi-fi preference",
+                       g_wifiHw ? "radio detected" : "no radio - saved only",
                        onOff, 7, 2, g_wifiPref ? 1 : 0, 1);
-        DrawSettingRow(1, "BLUETOOTH PREFERENCE",
-                       g_btHw ? "CONTROLLER DETECTED" : "NO CONTROLLER FOUND",
+        DrawSettingRow(1, "bluetooth preference",
+                       g_btHw ? "controller detected" : "no controller found",
                        onOff, 9, 2, g_btPref ? 1 : 0, 1);
         {
             struct Rect r = SettingButtonRect(11);
             int hot = (g_hitApp == g_drawApp && g_hitKind == HIT_SETTING && g_hitIndex == 11);
-            DrawText("HARDWARE PROBE", CX + 16, CY + 44 + 2 * SETTING_ROW_H + 4, 2, 3, C_TEXT);
+            DrawText("hardware probe", CX + 16, CY + 44 + 2 * SETTING_ROW_H + 4, 2, 3, C_TEXT);
             snprintf(line, sizeof(line), "NETWORK INTERFACES: %d", g_netIfaces < 0 ? 0 : g_netIfaces);
             DrawText(line, CX + 16, CY + 44 + 2 * SETTING_ROW_H + 22, 2, 2, C_DIM);
             Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
-            DrawTextInRect("RESCAN HARDWARE", r, 0, 2, C_TEXT);
+            DrawTextInRect("rescan hardware", r, 0, 2, C_TEXT);
         }
         FillRect(CX + 16, y + 2, CW - 32, 1, C_EDGE);
-        DrawText("THIS IMAGE ATTACHES NO NIC OR RADIO IN QEMU.", CX + 16, y + 12, 2, 2, C_WARN);
-        DrawText("PREFERENCES ARE SAVED; NOTHING CONNECTS YET.", CX + 16, y + 32, 2, 2, C_MUTED);
+        DrawText("this image attaches no nic or radio in qemu.", CX + 16, y + 12, 2, 2, C_WARN);
+        DrawText("preferences are saved; nothing connects yet.", CX + 16, y + 32, 2, 2, C_MUTED);
     }
     (void)line;
 }
@@ -4436,14 +5478,23 @@ static void DrawBrowserScreen(void)
                      C_MUTED);
         }
     } else if (strncmp(g_browseUrl, "cybermode://", 12) == 0) {
-        DrawText("Page not found", CX + 20, CY + 58, 3, 3, C_WARN);
-        DrawText("This local page does not exist.", CX + 20, CY + 100, 2, 2, C_MUTED);
-        DrawText("Try cybermode://home", CX + 20, CY + 122, 2, 2, C_ACCENT_TEXT);
+        DrawText("page not found", CX + 20, CY + 58, 3, 3, C_WARN);
+        DrawText("this local page does not exist.", CX + 20, CY + 100, 2, 2, C_MUTED);
+        DrawText("try cybermode://home", CX + 20, CY + 122, 2, 2, C_ACCENT_TEXT);
+    } else if (g_browseWeb) {
+        int fit = (CH - 130) / 20;
+        int start = g_browseScroll;
+        DrawText(g_browseWebTitle, CX + 20, CY + 58, 2, 3, C_ACCENT_TEXT);
+        FillRect(CX + 20, CY + 82, 180, 2, C_ACCENT);
+        if (g_netBusy) {
+            DrawText("loading over virtio-net...", CX + 20, CY + 100, 2, 2, C_MUTED);
+        }
+        for (i = 0; i < fit && start + i < g_netOutCount; i++) {
+            DrawText(g_netOut[start + i], CX + 20, CY + 100 + i * 20, 2, 2, C_MUTED);
+        }
     } else {
-        DrawText("You are offline", CX + 20, CY + 58, 3, 3, C_WARN);
-        DrawText("This image has no network interface,", CX + 20, CY + 100, 2, 2, C_MUTED);
-        DrawText("so web addresses cannot be loaded.", CX + 20, CY + 122, 2, 2, C_MUTED);
-        DrawText("Local pages: cybermode://home", CX + 20, CY + 152, 2, 2, C_ACCENT_TEXT);
+        DrawText("page not found", CX + 20, CY + 58, 3, 3, C_WARN);
+        DrawText("try http://example.com", CX + 20, CY + 100, 2, 2, C_MUTED);
     }
     for (i = 0; i < PAGE_COUNT; i++) {
         struct Rect r = BrowserLinkRect(i);
@@ -4452,7 +5503,7 @@ static void DrawBrowserScreen(void)
         Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
         DrawTextInRect(kPages[i].url + 12, r, 0, 2, hot ? C_ACCENT_TEXT : C_MUTED);
     }
-    DrawText("OFFLINE LOCAL PAGE VIEWER - NO INTERNET, DNS OR JAVASCRIPT",
+    DrawText("http web viewer - no https/tls or javascript yet",
              CX + 16, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
 }
 static void DrawCalendarScreen(void)
@@ -4462,8 +5513,8 @@ static void DrawCalendarScreen(void)
     int year, month, firstDow, days, d;
     char title[64];
     static const int mdays[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
-    static const char *mnames[12] = {"JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE",
-                                     "JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER"};
+    static const char *mnames[12] = {"january","february","march","april","may","june",
+                                     "july","august","september","october","november","december"};
     if (now == 0) now = time(NULL);
     CairoNow(now, &lt, NULL);
     year = lt.tm_year + 1900;
@@ -4497,7 +5548,7 @@ static void DrawCalendarScreen(void)
         }
     }
     {
-        static const char *dow[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+        static const char *dow[7] = {"sun","mon","tue","wed","thu","fri","sat"};
         int cellW = (CW - 8) / 7;
         int cellH = (CH - 84) / 6;
         int i;
@@ -4519,7 +5570,7 @@ static void DrawCalendarScreen(void)
                              today ? C_BG : C_TEXT);
         }
     }
-    DrawText("ARROWS CHANGE MONTH - CAIRO TIME", CX + 4, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
+    DrawText("arrows change month - cairo time", CX + 4, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
 }
 static void DrawTasksScreen(void)
 {
@@ -4548,7 +5599,7 @@ static void DrawTasksScreen(void)
     if (g_taskCount == 0) {
         DrawText("No tasks yet. Add your first one above.", CX + 14, CY + 60, 2, 2, C_MUTED);
     }
-    snprintf(line, sizeof(line), "%d TASKS - SAVED TO TASKS.TXT - DELETE REMOVES LAST",
+    snprintf(line, sizeof(line), "%d tasks - saved to tasks.txt - delete removes last",
              g_taskCount);
     DrawText(line, CX + 4, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
 }
@@ -4564,7 +5615,7 @@ static void DrawBootSplash(int pct, const char *stage)
     RingCircle(WIDTH / 2, 168, 68, 1, C_GLOW);
     DrawMark(WIDTH / 2 - 36, 132, 72, C_ACCENT, C_BG2);
     DrawTextCentered("CYBERMODE", WIDTH / 2, 238, 5, 5, C_TEXT);
-    DrawTextCentered("OPENHARMONY SMALL - LITEOS-A", WIDTH / 2, 288, 2, 2, C_MUTED);
+    DrawTextCentered("openharmony small - liteos-a", WIDTH / 2, 288, 2, 2, C_MUTED);
     FillRoundRect(bx, by, 340, 8, 4, C_TILE);
     if (pct > 0) {
         FillRoundRect(bx, by, 340 * pct / 100, 8, 4, C_ACCENT);
@@ -4593,13 +5644,13 @@ static void DrawSurprise(void)
     RingCircle(x + w / 2, y + 74, 34, 2, C_EDGE_HI);
     RingCircle(x + w / 2, y + 74, 25, 1, C_ACCENT_D);
     DrawMark(x + w / 2 - 16, y + 58, 32, C_ACCENT, C_PANEL);
-    DrawTextCentered("SURPRISE!", x + w / 2, y + 118, 4, 4, C_TEXT);
-    DrawTextCentered("CYBERMODE V14 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
-    DrawTextCentered("BUILT WHILE YOU WERE AWAY", x + w / 2, y + 172, 2, 2, C_MUTED);
+    DrawTextCentered("surprise!", x + w / 2, y + 118, 4, 4, C_TEXT);
+    DrawTextCentered("cybermode v15 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
+    DrawTextCentered("built while you were away", x + w / 2, y + 172, 2, 2, C_MUTED);
     for (i = 0; i < APP_COUNT; i++) {
         DrawAppIconTile(i, x + 55 + i * 30, y + 194, 26, 0, 0);
     }
-    DrawTextCentered("CLICK ANYWHERE TO CLOSE", x + w / 2, y + h - 22, 2, 2, C_DIM);
+    DrawTextCentered("click anywhere to close", x + w / 2, y + h - 22, 2, 2, C_DIM);
 }
 
 static void Notify(const char *text)
@@ -4649,7 +5700,7 @@ static void DrawSwitcher(void)
     m = SwitcherRect();
     Shadow(m.x, m.y, m.w, m.h, 16);
     GlassPanel(m.x, m.y, m.w, m.h, 16, C_GLASS, 238, C_EDGE_HI);
-    DrawTextCentered("F3 NEXT - ENTER OPEN", m.x + m.w / 2, m.y + 10, 2, 2,
+    DrawTextCentered("f3 next - enter opens", m.x + m.w / 2, m.y + 10, 2, 2,
                      C_MUTED);
     for (i = 0; i < g_zCount; i++) {
         int app = g_z[i];
@@ -5105,7 +6156,7 @@ static void FocusApp(int app)
     }
     ZRaise(app);
     SyncFocus();
-    snprintf(g_status, sizeof(g_status), "FOCUS %s", kAppNames[app]);
+    snprintf(g_status, sizeof(g_status), "focus %s", kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: focus %s\n", kAppNames[app]);
     LogUiRects();
@@ -5178,7 +6229,7 @@ static void OpenApp(int app)
         g_anim = 8;
         g_animApp = app;
     }
-    snprintf(g_status, sizeof(g_status), "%s %s", wasMinimized ? "RESTORED" : "OPENED",
+    snprintf(g_status, sizeof(g_status), "%s %s", wasMinimized ? "restored" : "opened",
              kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: open %s\n", kAppNames[app]);
@@ -5347,7 +6398,7 @@ static void CloseWindowApp(int app)
     }
     g_anim = 0;
     SyncFocus();
-    snprintf(g_status, sizeof(g_status), "CLOSED %s", kAppNames[app]);
+    snprintf(g_status, sizeof(g_status), "closed %s", kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: close %s\n", kAppNames[app]);
     if (g_focus >= 0) {
@@ -5365,7 +6416,7 @@ static void MinimizeWindowApp(int app)
     ZRemove(app);
     g_anim = 0;
     SyncFocus();
-    snprintf(g_status, sizeof(g_status), "MINIMIZED %s", kAppNames[app]);
+    snprintf(g_status, sizeof(g_status), "minimized %s", kAppNames[app]);
     g_fullDirty = 1;
     printf("cybermode: minimize %s\n", kAppNames[app]);
     if (g_focus >= 0) {
@@ -5385,7 +6436,7 @@ static void ToggleMaximizeApp(int app)
         g_winY = g_appNormY[app];
         g_winW = g_appNormW[app];
         g_winH = g_appNormH[app];
-        snprintf(g_status, sizeof(g_status), "RESTORED %s", kAppNames[app]);
+        snprintf(g_status, sizeof(g_status), "restored %s", kAppNames[app]);
         printf("cybermode: unmaximize %s\n", kAppNames[app]);
     } else {
         g_appNormX[app] = g_winX;
@@ -5398,7 +6449,7 @@ static void ToggleMaximizeApp(int app)
         g_winY = STATUS_H + 8;
         g_winW = WIDTH - 24;
         g_winH = TASKBAR_Y - STATUS_H - 16;
-        snprintf(g_status, sizeof(g_status), "MAXIMIZED %s", kAppNames[app]);
+        snprintf(g_status, sizeof(g_status), "maximized %s", kAppNames[app]);
         printf("cybermode: maximize %s\n", kAppNames[app]);
     }
     g_appMax[app] = g_winMax;
@@ -5430,7 +6481,7 @@ static void GoHome(void)
         MinimizeWindowApp(g_focus);
         return;
     }
-    snprintf(g_status, sizeof(g_status), "BACK TO DESKTOP");
+    snprintf(g_status, sizeof(g_status), "back to desktop");
     g_fullDirty = 1;
     printf("cybermode: back to desktop\n");
 }
@@ -5516,7 +6567,7 @@ static void HandleClick(int x, int y)
             break;
         case HIT_SURPRISE:
             g_surpriseOpen = 1;
-            snprintf(g_status, sizeof(g_status), "SURPRISE");
+            snprintf(g_status, sizeof(g_status), "surprise");
             g_fullDirty = 1;
             printf("cybermode: surprise open\n");
             break;
@@ -5551,7 +6602,7 @@ static void HandleClick(int x, int y)
         case HIT_SETTING:
             FocusApp(app);
             SetSetting(index);
-            Notify("SETTING SAVED");
+            Notify("setting saved");
             break;
         case HIT_CALC: {
             static const char *keys[4][4] = {
@@ -5922,27 +6973,27 @@ int main(void)
     printf("cybermode: /dev/fb0 mapped at %p, %dx%d\n", map, WIDTH, HEIGHT);
 
     ClipAll();
-    DrawBootSplash(12, "STARTING CYBERMODE");
+    DrawBootSplash(12, "starting cybermode");
     FlushRect(0, 0, WIDTH, HEIGHT);
     usleep(200 * 1000);
     RtcOpen();
-    DrawBootSplash(38, "CLOCK AND STORAGE");
+    DrawBootSplash(38, "clock and storage");
     FlushRect(0, 0, WIDTH, HEIGHT);
     usleep(200 * 1000);
     LoadNotes();
     TasksLoad();
-    DrawBootSplash(62, "SETTINGS AND APPS");
+    DrawBootSplash(62, "settings and apps");
     FlushRect(0, 0, WIDTH, HEIGHT);
     usleep(200 * 1000);
     LoadSettings();
     ProbeConnectivity();
     EnsureDemoHap();
-    DrawBootSplash(86, "CONNECTIVITY PROBE");
+    DrawBootSplash(86, "connectivity probe");
     FlushRect(0, 0, WIDTH, HEIGHT);
     usleep(200 * 1000);
     SysInfoRefresh();
     pthread_create(&th, NULL, InputThread, NULL);
-    DrawBootSplash(100, "READY");
+    DrawBootSplash(100, "ready");
     FlushRect(0, 0, WIDTH, HEIGHT);
     usleep(250 * 1000);
     printf("cybermode: boot splash done\n");
@@ -6013,6 +7064,7 @@ int main(void)
                 g_fullDirty = 1;
             }
         }
+        PollNetJob();
         if (g_toastTicks > 0) {
             g_toastTicks--;
             if (g_toastTicks == 0) {

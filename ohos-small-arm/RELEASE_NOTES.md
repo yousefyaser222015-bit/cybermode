@@ -1,3 +1,29 @@
+# Cybermode V15 — real http networking, cypkg update, unix terminal, lowercase ui
+
+V15 attaches a virtio-net card (QEMU user networking) and uses the kernel
+virtnet driver plus lwIP POSIX sockets that were already in the image:
+
+- Browser loads real `http://` pages in the background and renders their
+  text; local `cybermode://` pages remain. `https://` reports the missing
+  TLS library honestly.
+- Terminal gains `ifconfig`, `netstat`, `ping`, `curl`, `wget` plus more
+  unix commands on native POSIX calls: `mkdir`, `rmdir`, `rm`, `touch`,
+  `cp`, `mv`, `head`, `tail`, `grep`, `wc`, `env`, `id`, `hostname`,
+  `uptime`, `history`, `which`.
+- `cypkg update` fetches a package index over HTTP, `cypkg repo` sets the
+  source, and `cypkg doctor` / `cypkg fix` check and repair package paths,
+  the registry and manifests from the terminal.
+- Interface text is mostly lowercase now, with capitals kept for the
+  wordmark and acronyms.
+- QEMU command adds `-netdev user,id=net0 -device
+  virtio-net-device,netdev=net0,mac=12:22:33:44:55:66`.
+
+Boundaries: no TLS/https or JavaScript yet, no Wi-Fi/Bluetooth radio
+(virtio-net is wired ethernet emulation), no HAP runtime, and `su` still
+switches the prompt only. The surprise stays behind the v15 badge.
+
+## previous release notes
+
 # Cybermode V14 — boot splash, dark theme, Terminal, Browser, Calendar, Tasks
 
 - **Boot splash**: Cybermode logo with staged progress (clock/storage,

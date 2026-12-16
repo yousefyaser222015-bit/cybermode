@@ -17,7 +17,7 @@ Cybermode is a lightweight OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vi
 
 ## The interface
 
-The desktop is window based, with a multitasking window manager since V13: several app windows can be open on the desktop at once, stacked in z-order. Clicking a window raises and focuses it; the focused window has a coloured frame, the others sit underneath intact. A glass status bar carries the wordmark, a V14 badge, the active app, free RAM read from `/proc/meminfo`, a running-app count and the clock. The left column holds shortcut cards for six pinned apps; the middle carries a hero panel, three live widgets (system, display, input) and a window-controls guide; the bottom is a dock with START plus one slot per app. A filled dot under a dock icon means the app is running, a hollow dot means it is minimised, and a pill behind the icon marks the active window. Clicking a running app restores it with its content and window geometry intact; clicking the active app minimises it. Switching apps keeps every other window open underneath; minimising reveals and focuses the next window.
+The desktop is window based, with a multitasking window manager since V13: several app windows can be open on the desktop at once, stacked in z-order. Clicking a window raises and focuses it; the focused window has a coloured frame, the others sit underneath intact. A glass status bar carries the wordmark, a v15 badge, the active app, free RAM read from `/proc/meminfo`, a running-app count and the clock. The left column holds shortcut cards for six pinned apps; the middle carries a hero panel, three live widgets (system, display, input) and a window-controls guide; the bottom is a dock with start plus one slot per app. A filled dot under a dock icon means the app is running, a hollow dot means it is minimised, and a pill behind the icon marks the active window. Clicking a running app restores it with its content and window geometry intact; clicking the active app minimises it. Switching apps keeps every other window open underneath; minimising reveals and focuses the next window.
 
 START opens a glass launcher panel with a user/system card, a search box (type to filter, Enter opens the first match) and a 5x2 grid of large app tiles, each with its identity-colour icon, name, tag and a running indicator. Every app has one identity colour that follows it across shortcuts, launcher, dock, status bar and window frame.
 
@@ -76,7 +76,8 @@ qemu-system-arm -M virt,gic-version=2,secure=on -cpu cortex-a7 \
   -device virtio-tablet-device -device virtio-keyboard-device \
   -display none -vnc 127.0.0.1:20 \
   -drive if=none,file=smallmmc.img,format=raw,id=mmc \
-  -device virtio-blk-device,drive=mmc -device virtio-rng-device
+  -device virtio-blk-device,drive=mmc -device virtio-rng-device \
+  -netdev user,id=net0 -device virtio-net-device,netdev=net0,mac=12:22:33:44:55:66
 ```
 
 Connect a VNC viewer to `127.0.0.1:5920`. For a graphical QEMU window, omit `-display none -vnc 127.0.0.1:20`.
@@ -85,7 +86,7 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 
 ## Releases
 
-- Latest UI build: release `ohos-small-arm-v14` when published (boot splash, dark graphite theme, uniform-baseline type, Terminal/cypkg, offline Browser, Calendar, Tasks, connectivity probe, .hap recognition); previous release `ohos-small-arm-v13` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`) — coloured per-app icon tiles, a Settings icon, a static wallpaper, and hover/press repaints limited to the control under the pointer instead of the whole frame.
+- Latest UI build: release `ohos-small-arm-v15` when published (real http over virtio-net/lwIP, cypkg update/doctor/fix, expanded unix terminal, lowercase ui); previous release `ohos-small-arm-v14` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`) — coloured per-app icon tiles, a Settings icon, a static wallpaper, and hover/press repaints limited to the control under the pointer instead of the whole frame.
 - Draggable windows and a Settings app whose toggles survive a reboot: release `ohos-small-arm-v10`.
 - Window desktop with a taskbar, launcher and per-window close button: release `ohos-small-arm-v9`.
 - Icon desktop with the first Files browser: release `ohos-small-arm-v4`.
@@ -94,22 +95,22 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 Filenames in the release are `OHOS_Image.bin`, `smallmmc.img.xz` and `SHA256SUMS`. After `unzip` and `xz -d smallmmc.img.xz` you boot with `-bios OHOS_Image.bin` and `-drive file=smallmmc.img`. Older builds were published as `cybermode-ohos-small-arm-v2.bin`; that name is not part of the current release and QEMU will fail with `Could not find ROM image` if it is passed to `-bios`.
 
 
-## V14 connectivity and package limits (honest boundaries)
+## V15 networking (honest boundaries)
 
-Cybermode V14 does not provide guest networking. The QEMU command attaches no
-network interface, and the image has no Wi-Fi or Bluetooth radio, scan,
-association, pairing, DHCP, DNS or Internet access. VNC/QMP/serial are
-host-side channels, not guest networking. The Connectivity settings tab is
-diagnostic and preparatory: it probes `/sys/class/net`, `/proc/net/dev` and
-`/sys/class/bluetooth`, reports what it finds (today: no radio, no
-controller), and saves the user's preference only.
+With `-netdev user,id=net0 -device virtio-net-device,netdev=net0` attached,
+the guest uses the kernel virtnet driver and lwIP stack: the interface comes
+up with a static 10.0.2.x address, gateway 10.0.2.2 and DNS at 10.0.2.3
+(QEMU user networking NAT). The Browser and Terminal (`curl`, `wget`,
+`ping`, `ifconfig`, `netstat`) speak real HTTP/1.0 and manual DNS over
+POSIX sockets; fetches run on a background thread so the desktop stays
+responsive. `cypkg update` downloads a package index over HTTP
+(`cypkg repo <url>` changes the source, `cypkg doctor`/`cypkg fix` check
+and repair storage paths, the registry and manifests from the terminal).
 
-The Browser is an offline local-page viewer for `cybermode://` pages. It does
-not resolve names, open TCP connections, run JavaScript, or load HTTP/HTTPS.
-The Terminal is a built-in command console inside the Cybermode process, not
-a system shell; `su` switches the session prompt only and does not change the
-user ID or grant privileges. `cypkg` manages local data bundles under
-`/storage/data`; it does not install or run HAP packages or native code.
-Files recognises `.hap` packages, lists their ZIP entries, and its INSTALL
-button copies and registers the package — there is no HAP runtime, ability
-loader or signature check in this image, so installed packages do not execute.
+There is no TLS library in the image yet, so `https://` addresses report
+that honestly instead of loading; use the `http://` form where a site
+offers it. No JavaScript, no Wi-Fi/Bluetooth radio (virtio-net is wired
+ethernet emulation), and no HAP runtime: Files recognises `.hap` packages
+and registers them, but they do not execute. The Terminal is a built-in
+command console on native POSIX calls inside the Cybermode process, not a
+system shell; `su` switches the session prompt only.

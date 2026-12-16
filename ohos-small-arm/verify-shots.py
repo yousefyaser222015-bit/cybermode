@@ -35,6 +35,7 @@ EXPECTED = (
     "28-desktop-clean.png",
     "29-terminal.png",
     "30-browser.png",
+    "30b-browser-web.png",
     "31-calendar.png",
     "32-tasks.png",
     "33-connectivity.png",

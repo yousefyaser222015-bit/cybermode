@@ -30,6 +30,7 @@ startqemu() {
     -display none -vnc 127.0.0.1:20 \
     -drive if=none,file="$DISK",format=raw,id=mmc -device virtio-blk-device,drive=mmc \
     -device virtio-rng-device \
+    -netdev user,id=net0 -device virtio-net-device,netdev=net0,mac=12:22:33:44:55:66 \
     -qmp unix:/tmp/qmp.sock,server,nowait \
     -serial mon:stdio < /tmp/ser >> "$LOG" 2>&1 &
   QPID=$!
@@ -48,6 +49,21 @@ stopqemu() {
 
 cleanup() { stopqemu; }
 trap cleanup EXIT
+
+# deterministic network proof: serve a package index and a web page on the
+# host; the guest reaches it through qemu user networking at 10.0.2.2.
+mkdir -p /tmp/cybermode-web
+cat > /tmp/cybermode-web/cypkg-index.txt <<'EOF'
+remote-notes 2.0 notes from the remote index
+web-tools 1.0 tools fetched over http
+EOF
+cat > /tmp/cybermode-web/index.html <<'EOF'
+<html><head><title>cybermode web test</title></head>
+<body><h1>hello from the host</h1><p>this page crossed virtio-net and lwip.</p></body></html>
+EOF
+python3 -m http.server 8765 --directory /tmp/cybermode-web >/tmp/cybermode-web.log 2>&1 &
+WEBPID=$!
+trap 'kill $WEBPID 2>/dev/null || true; cleanup' EXIT
 
 startqemu
 
@@ -150,7 +166,7 @@ closeapp() {
 
 shot 01-desktop.png
 
-# The start menu is the pointer-only launcher: click START, pick NOTES.
+# The start menu is the pointer-only launcher: click START, pick Notes.
 tapui start
 sleep 1
 shot 02-startmenu.png
@@ -158,9 +174,9 @@ grep -Fq 'cybermode: start menu open' <(serial) || {
   echo "clicking START did not open the launcher"; tail -40 "$LOG"; exit 1; }
 tapui item 0
 sleep 2
-grep -Fq 'cybermode: open NOTES' <(serial) || {
-  echo "the launcher did not open NOTES"; tail -40 "$LOG"; exit 1; }
-grep -Fq 'cybermode: start menu picks NOTES' <(serial) || {
+grep -Fq 'cybermode: open Notes' <(serial) || {
+  echo "the launcher did not open Notes"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: start menu picks Notes' <(serial) || {
   echo "the launcher pick was not reported"; tail -40 "$LOG"; exit 1; }
 
 # Type a note and let it grow past the panel, so the editor has to follow the tail.
@@ -197,10 +213,10 @@ fi
 echo "long note is $BIG_BYTES bytes over $BIG_LINES wrapped lines"
 NOTE_BYTES=$BIG_BYTES
 
-# Drag the NOTES window by its title bar: press, move, release. It has to follow the
+# Drag the Notes window by its title bar: press, move, release. It has to follow the
 # pointer and stay where it is dropped.
-WIN_HOME_X=$(serial | awk '/cybermode: window NOTES at/ {x=$5; y=$6} END {print x}')
-WIN_HOME_Y=$(serial | awk '/cybermode: window NOTES at/ {x=$5; y=$6} END {print y}')
+WIN_HOME_X=$(serial | awk '/cybermode: window Notes at/ {x=$5; y=$6} END {print x}')
+WIN_HOME_Y=$(serial | awk '/cybermode: window Notes at/ {x=$5; y=$6} END {print y}')
 dragby 60 40
 sleep 1
 shot 05-window-dragged.png
@@ -216,7 +232,7 @@ if (( MOVED_X < 58 || MOVED_X > 62 || MOVED_Y < 38 || MOVED_Y > 42 )); then
   serial | grep 'cybermode: drag' || true
   exit 1
 fi
-echo "dragged NOTES from $WIN_HOME_X,$WIN_HOME_Y to $DEX,$DEY"
+echo "dragged Notes from $WIN_HOME_X,$WIN_HOME_Y to $DEX,$DEY"
 
 # Drag far past the corner: the window has to stop at the screen edge and above the
 # taskbar instead of sliding off.
@@ -232,14 +248,14 @@ fi
 echo "dragging past the corner clamped the window at $CEX,$CEY"
 
 # The complaint that started this batch: leave the app with the pointer alone.
-closeapp NOTES
+closeapp Notes
 shot 07-desktop-closed.png
 
 # Idle check while the desktop is doing nothing: no full repaints, identical frames.
 python3 "$HERE/verify-steady.py" "$LOG" "$OUT"
 
 # Calculator: 7 + 0 = 7, clicked on the on-screen keys.
-openapp 1 CALCULATOR
+openapp 1 Calculator
 shot 08-calculator.png
 tapui calc 10
 tapui calc 15
@@ -249,10 +265,10 @@ sleep 1
 shot 09-calculator-result.png
 grep -Fq 'cybermode: calculator result 7' <(serial) || {
   echo "the calculator keys did not produce 7"; tail -40 "$LOG"; exit 1; }
-closeapp CALCULATOR
+closeapp Calculator
 
 # Files: open the note the editor just saved, then walk the list.
-openapp 2 FILES
+openapp 2 Files
 shot 10-files.png
 ROW=$(serial | awk '/cybermode: files row/ && tolower($NF) == "notes.txt" {print $4}' | tail -1)
 if [[ -z "$ROW" ]]; then
@@ -282,31 +298,31 @@ sleep 1
 shot 13-files-dir.png
 tapui row 0
 sleep 1
-closeapp FILES
+closeapp Files
 
-openapp 3 CLOCK
+openapp 3 Clock
 sleep 1
 shot 14-clock.png
-closeapp CLOCK
+closeapp Clock
 
-openapp 4 SYSTEM
+openapp 4 System
 sleep 1
 shot 15-system.png
-closeapp SYSTEM
+closeapp System
 
 # Keyboard shortcuts still work alongside the pointer, and ESC closes a window.
 act key 5
 sleep 1
-grep -Fq 'cybermode: key opens SYSTEM' <(serial) || {
-  echo "key 5 did not open SYSTEM"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: key opens System' <(serial) || {
+  echo "key 5 did not open System"; tail -40 "$LOG"; exit 1; }
 act key esc
 sleep 1
-grep -Fq 'cybermode: close SYSTEM' <(serial) || {
-  echo "ESC did not close the SYSTEM window"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: close System' <(serial) || {
+  echo "ESC did not close the System window"; tail -40 "$LOG"; exit 1; }
 
 # Settings: three real toggles, each clicked on its own button and each saved to the
 # storage partition. The readback line shows what the file really holds afterwards.
-openapp 5 SETTINGS
+openapp 5 Settings
 sleep 1
 shot 16-settings.png
 tapui setting 1
@@ -322,61 +338,61 @@ sleep 1
 grep -Fq 'cybermode: setting cards hidden' <(serial) || {
   echo "the HIDE CARDS button did not take"; tail -40 "$LOG"; exit 1; }
 shot 17-settings-changed.png
-closeapp SETTINGS
+closeapp Settings
 sleep 1
 shot 18-desktop-amber.png
 
-# V12 window manager, pointer only: minimise NOTES to the dock, restore it
+# V12 window manager, pointer only: minimise Notes to the dock, restore it
 # from the dock, maximise, restore the size, then leave with EXIT APP.
 tapui dock 0
 sleep 2
-grep -Fq 'cybermode: open NOTES' <(serial) || { echo "dock did not open NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: open Notes' <(serial) || { echo "dock did not open Notes"; tail -40 "$LOG"; exit 1; }
 shot 20-notes-dock.png
 tapui minimize
 sleep 1
-grep -Fq 'cybermode: minimize NOTES' <(serial) || { echo "minimise button did not minimise NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: minimize Notes' <(serial) || { echo "minimise button did not minimise Notes"; tail -40 "$LOG"; exit 1; }
 shot 21-minimized.png
 tapui dock 0
 sleep 2
-grep -Fq 'cybermode: restore NOTES' <(serial) || { echo "dock did not restore NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: restore Notes' <(serial) || { echo "dock did not restore Notes"; tail -40 "$LOG"; exit 1; }
 tapui maximize
 sleep 1
-grep -Fq 'cybermode: maximize NOTES' <(serial) || { echo "maximise button did not maximise NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: maximize Notes' <(serial) || { echo "maximise button did not maximise Notes"; tail -40 "$LOG"; exit 1; }
 shot 22-maximized.png
 tapui maximize
 sleep 1
-grep -Fq 'cybermode: unmaximize NOTES' <(serial) || { echo "maximise button did not restore NOTES size"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: unmaximize Notes' <(serial) || { echo "maximise button did not restore Notes size"; tail -40 "$LOG"; exit 1; }
 tapui exit
 sleep 1
-grep -Fq 'cybermode: close NOTES' <(serial) || { echo "EXIT APP did not close NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: close Notes' <(serial) || { echo "EXIT APP did not close Notes"; tail -40 "$LOG"; exit 1; }
 shot 23-after-exit.png
 
-# V13 multitasking, pointer only: NOTES and CALCULATOR open together, the
+# V13 multitasking, pointer only: Notes and Calculator open together, the
 # lower window is raised by clicking its exposed title bar, dragged over the
 # other, minimised to reveal it, restored from the dock, and START search
-# opens CLOCK by typing. Everything is closed again before the reboot check.
+# opens Clock by typing. Everything is closed again before the reboot check.
 tapui dock 0
 sleep 2
-grep -Fq 'cybermode: open NOTES' <(serial) || { echo "dock did not reopen NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: open Notes' <(serial) || { echo "dock did not reopen Notes"; tail -40 "$LOG"; exit 1; }
 tapui dock 1
 sleep 2
-grep -Fq 'cybermode: open CALCULATOR' <(serial) || { echo "dock did not open CALCULATOR over NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: open Calculator' <(serial) || { echo "dock did not open Calculator over Notes"; tail -40 "$LOG"; exit 1; }
 shot 24-multi-window.png
 read -r fx fy < <(python3 -c "print(round(120.5/960,5), round(70.5/480,5))")
-echo "tap exposed NOTES title at 120,70 -> $fx $fy"
+echo "tap exposed Notes title at 120,70 -> $fx $fy"
 act tap "$fx" "$fy"
 sleep 1
-grep -Fq 'cybermode: focus NOTES' <(serial) || { echo "clicking the lower window did not focus NOTES"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: focus Notes' <(serial) || { echo "clicking the lower window did not focus Notes"; tail -40 "$LOG"; exit 1; }
 dragby 40 20
 sleep 1
 shot 25-notes-raised.png
-grep -Fq 'cybermode: drag end NOTES 120 76' <(serial) || { echo "NOTES did not drag over CALCULATOR"; serial | grep 'cybermode: drag' | tail -5; exit 1; }
+grep -Fq 'cybermode: drag end Notes 120 76' <(serial) || { echo "Notes did not drag over Calculator"; serial | grep 'cybermode: drag' | tail -5; exit 1; }
 tapui minimize
 sleep 1
-grep -Fq 'cybermode: minimize NOTES' <(serial) || { echo "minimise did not reveal CALCULATOR"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: minimize Notes' <(serial) || { echo "minimise did not reveal Calculator"; tail -40 "$LOG"; exit 1; }
 tapui dock 0
 sleep 2
-grep -Fq 'cybermode: restore NOTES' <(serial) || { echo "dock did not restore NOTES over CALCULATOR"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: restore Notes' <(serial) || { echo "dock did not restore Notes over Calculator"; tail -40 "$LOG"; exit 1; }
 tapui start
 sleep 1
 act type clo
@@ -384,56 +400,71 @@ sleep 1
 shot 26-start-search.png
 act key ret
 sleep 2
-grep -Fq 'cybermode: open CLOCK' <(serial) || { echo "START search did not open CLOCK"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: open Clock' <(serial) || { echo "START search did not open Clock"; tail -40 "$LOG"; exit 1; }
 shot 27-search-clock.png
-closeapp CLOCK
+closeapp Clock
 tapui dock 1
 sleep 1
-closeapp CALCULATOR
+closeapp Calculator
 tapui dock 0
 sleep 1
 tapui exit
 sleep 1
-grep -Fq 'cybermode: close NOTES' <(serial) || { echo "EXIT APP did not close NOTES after multitasking"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: close Notes' <(serial) || { echo "EXIT APP did not close Notes after multitasking"; tail -40 "$LOG"; exit 1; }
 shot 28-desktop-clean.png
 
-# V14 terminal: Unix commands, su prompt, cypkg local packages.
-openapp 6 TERMINAL
+# V15 terminal: Unix commands, su prompt, cypkg local packages.
+openapp 6 Terminal
 act type help; act key ret; sleep 1
-act type "echo cybermode-v14"; act key ret; sleep 1
+act type "echo cybermode-v15"; act key ret; sleep 1
 act type ls; act key ret; sleep 1
-grep -Fq 'cybermode: terminal echo cybermode-v14' <(serial) || { echo "terminal echo failed"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: terminal echo cybermode-v15' <(serial) || { echo "terminal echo failed"; tail -40 "$LOG"; exit 1; }
 act type su; act key ret; sleep 1
 grep -Fq 'cybermode: terminal su result=simulated' <(serial) || { echo "terminal su failed"; tail -40 "$LOG"; exit 1; }
 act type "cypkg install hello-notes"; act key ret; sleep 1
 grep -Fq 'cybermode: cypkg install hello-notes result=local-only' <(serial) || { echo "cypkg install failed"; tail -40 "$LOG"; exit 1; }
+act type ifconfig; act key ret; sleep 2
+grep -Fq 'cybermode: net ifconfig' <(serial) || { echo "ifconfig failed"; tail -40 "$LOG"; exit 1; }
+act type "cypkg repo http://10.0.2.2:8765/cypkg-index.txt"; act key ret; sleep 1
+act type "cypkg update"; act key ret; sleep 6
+grep -Fq 'cybermode: cypkg update result=ok' <(serial) || { echo "cypkg update over http failed"; tail -60 "$LOG"; exit 1; }
+act type "cypkg install remote-notes"; act key ret; sleep 1
+grep -Fq 'cybermode: cypkg install remote-notes result=remote-index' <(serial) || { echo "cypkg remote install failed"; tail -40 "$LOG"; exit 1; }
+act type "cypkg doctor"; act key ret; sleep 1
+act type "curl http://10.0.2.2:8765/"; act key ret; sleep 6
+grep -Fq 'result=http-200' <(serial) || { echo "curl over virtio-net failed"; tail -60 "$LOG"; exit 1; }
 shot 29-terminal.png
 act type exit; act key ret; sleep 1
-closeapp TERMINAL
+closeapp Terminal
 
-# V14 browser: local pages by link, offline boundary in the log.
-openapp 7 BROWSER
+# V15 browser: local pages by link, offline boundary in the log.
+openapp 7 Browser
 shot 30-browser.png
 tapui browserlink 1
 sleep 1
 grep -Fq 'cybermode: browser open local=cybermode://about result=ok' <(serial) || { echo "browser link failed"; tail -40 "$LOG"; exit 1; }
-closeapp BROWSER
+act key ret; sleep 1
+for i in $(seq 1 24); do act key backspace; done
+act type "http://10.0.2.2:8765/"; act key ret; sleep 6
+grep -Fq 'cybermode: browser web done http 200' <(serial) || { echo "browser http fetch failed"; tail -60 "$LOG"; exit 1; }
+shot 30b-browser-web.png
+closeapp Browser
 
-openapp 8 CALENDAR
+openapp 8 Calendar
 sleep 1
 shot 31-calendar.png
-closeapp CALENDAR
+closeapp Calendar
 
-openapp 9 TASKS
-act type "ship v14"; act key ret; sleep 1
+openapp 9 Tasks
+act type "ship v15"; act key ret; sleep 1
 grep -Fq 'cybermode: tasks saved' <(serial) || { echo "task save failed"; tail -40 "$LOG"; exit 1; }
 tapui task 0
 sleep 1
 shot 32-tasks.png
-closeapp TASKS
+closeapp Tasks
 
-# V14 connectivity: preferences saved, hardware honestly not detected.
-openapp 5 SETTINGS
+# V15 connectivity: preferences saved, hardware honestly not detected.
+openapp 5 Settings
 tapui tab 1
 sleep 1
 grep -Fq 'cybermode: probe wifi=' <(serial) || { echo "connectivity probe missing"; tail -40 "$LOG"; exit 1; }
@@ -444,10 +475,10 @@ sleep 1
 grep -Fq 'cybermode: setting wifi-pref on' <(serial) || { echo "wifi pref failed"; tail -40 "$LOG"; exit 1; }
 grep -Fq 'cybermode: setting bluetooth-pref on' <(serial) || { echo "bluetooth pref failed"; tail -40 "$LOG"; exit 1; }
 shot 33-connectivity.png
-closeapp SETTINGS
+closeapp Settings
 
-# V14 HAP: recognised in Files, inspected, registered by the installer.
-openapp 2 FILES
+# V15 HAP: recognised in Files, inspected, registered by the installer.
+openapp 2 Files
 HAPROW=$(serial | awk '/cybermode: files row/ && $5 == "hap" {print $4}' | tail -1)
 if [[ -z "$HAPROW" ]]; then
   echo "demo.hap is not recognised in the Files list"
@@ -463,7 +494,7 @@ sleep 1
 grep -Fq 'cybermode: hap install demo.hap result=registered' <(serial) || { echo "hap install failed"; tail -40 "$LOG"; exit 1; }
 tapui list
 sleep 1
-closeapp FILES
+closeapp Files
 
 readback=$(serial | grep 'settings readback' | tail -1)
 if [[ "$readback" != *"accent=amber clock24=0 cards=0 wifi=1 bluetooth=1"* ]]; then
@@ -519,52 +550,56 @@ echo "after the reboot the app loaded: ${after_boot#*loaded }"
 for marker in \
   'cybermode: ui start' \
   'cybermode: start menu open' \
-  'cybermode: start menu picks NOTES' \
-  'cybermode: drag start NOTES' \
-  'cybermode: drag end NOTES' \
-  'cybermode: close NOTES' \
-  'cybermode: open CALCULATOR' \
-  'cybermode: close CALCULATOR' \
+  'cybermode: start menu picks Notes' \
+  'cybermode: drag start Notes' \
+  'cybermode: drag end Notes' \
+  'cybermode: close Notes' \
+  'cybermode: open Calculator' \
+  'cybermode: close Calculator' \
   'cybermode: calculator result 7' \
-  'cybermode: open FILES' \
+  'cybermode: open Files' \
   'cybermode: files notes bytes' \
   'cybermode: files preview notes.txt bytes' \
   'cybermode: files enter /storage/data/log' \
   'cybermode: files up to /storage/data' \
-  'cybermode: close FILES' \
-  'cybermode: open CLOCK' \
-  'cybermode: close CLOCK' \
-  'cybermode: open SYSTEM' \
-  'cybermode: close SYSTEM' \
-  'cybermode: key opens SYSTEM' \
-  'cybermode: open SETTINGS' \
+  'cybermode: close Files' \
+  'cybermode: open Clock' \
+  'cybermode: close Clock' \
+  'cybermode: open System' \
+  'cybermode: close System' \
+  'cybermode: key opens System' \
+  'cybermode: open Settings' \
   'cybermode: setting accent amber' \
   'cybermode: setting clock 12' \
   'cybermode: setting cards hidden' \
   'cybermode: settings saved' \
   'cybermode: settings readback' \
-  'cybermode: minimize NOTES' \
-  'cybermode: restore NOTES' \
-  'cybermode: maximize NOTES' \
-  'cybermode: unmaximize NOTES' \
-  'cybermode: focus NOTES' \
+  'cybermode: minimize Notes' \
+  'cybermode: restore Notes' \
+  'cybermode: maximize Notes' \
+  'cybermode: unmaximize Notes' \
+  'cybermode: focus Notes' \
   'cybermode: start search clo' \
   'cybermode: boot splash done' \
   'cybermode: probe wifi=' \
-  'cybermode: open TERMINAL' \
-  'cybermode: terminal echo cybermode-v14' \
+  'cybermode: open Terminal' \
+  'cybermode: terminal echo cybermode-v15' \
   'cybermode: terminal su result=simulated' \
   'cybermode: cypkg install hello-notes result=local-only' \
-  'cybermode: open BROWSER' \
+  'cybermode: open Browser' \
   'cybermode: browser open local=cybermode://about result=ok' \
-  'cybermode: open CALENDAR' \
-  'cybermode: open TASKS' \
+  'cybermode: open Calendar' \
+  'cybermode: open Tasks' \
   'cybermode: tasks saved' \
   'cybermode: setting wifi-pref on' \
   'cybermode: setting bluetooth-pref on' \
   'cybermode: hap info demo.hap' \
   'cybermode: hap install demo.hap result=registered' \
-  'cybermode: close SETTINGS'; do
+  'cybermode: net ifconfig' \
+  'cybermode: cypkg update result=ok' \
+  'cybermode: cypkg install remote-notes result=remote-index' \
+  'cybermode: browser web done http 200' \
+  'cybermode: close Settings'; do
   grep -Fq "$marker" <(serial) || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done
 FILED_BYTES=$(serial | awk '/cybermode: files notes bytes/ {v=$NF} END {print v+0}')
