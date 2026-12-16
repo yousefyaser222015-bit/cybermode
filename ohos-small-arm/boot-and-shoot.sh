@@ -504,8 +504,12 @@ if (( boots_after < 2 )); then
   echo "the app only started $boots_after time(s), the reboot did not happen"
   exit 1
 fi
-after_boot=$(serial | grep 'settings loaded' | tail -1)
-if [[ "$after_boot" != *"accent=amber clock24=0 cards=0 wifi=1 bluetooth=1"* ]]; then
+# Isolate the first "settings loaded" line printed after the reboot: earlier
+# lines belong to previous boots (the first boot legitimately loads defaults).
+# The log line names the fields wifi_pref/bluetooth_pref, unlike the settings
+# file itself, which stores wifi=/bluetooth=.
+after_boot=$(serial | grep 'settings loaded' | sed -n "$((boots_before + 1))p")
+if [[ "$after_boot" != *"accent=amber clock24=0 cards=0 wifi_pref=1 bluetooth_pref=1"* ]]; then
   echo "the settings did not survive the reboot: $after_boot"
   serial | grep 'settings loaded' || true
   exit 1
