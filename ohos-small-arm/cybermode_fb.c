@@ -41,11 +41,34 @@
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <net/if.h>
 #include <netdb.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+/* LiteOS-A headers do not declare strncasecmp/usleep and net/if.h there
+ * leaves struct ifreq incomplete, so provide small POSIX-compatible
+ * helpers instead of relying on those declarations. */
+static int StrnCaseCmp(const char *a, const char *b, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
+        if (ca != cb) return (int)ca - (int)cb;
+        if (ca == '\0') return 0;
+    }
+    return 0;
+}
+static void SleepUs(long usec)
+{
+    struct timespec ts;
+    ts.tv_sec = usec / 1000000;
+    ts.tv_nsec = (usec % 1000000) * 1000;
+    nanosleep(&ts, NULL);
+}
 
 #ifndef NOTES_PATH
 #define NOTES_PATH "/storage/data/notes.txt"
@@ -2558,15 +2581,15 @@ static void HtmlToLines(const char *html)
     int skip = 0; /* inside script/style */
     while (*p != '\0' && t < (int)sizeof(text) - 2) {
         if (*p == '<') {
-            if (strncasecmp(p, "<script", 7) == 0 || strncasecmp(p, "<style", 6) == 0) {
+            if (StrnCaseCmp(p, "<script", 7) == 0 || StrnCaseCmp(p, "<style", 6) == 0) {
                 skip = 1;
-            } else if (strncasecmp(p, "</script", 8) == 0 ||
-                       strncasecmp(p, "</style", 7) == 0) {
+            } else if (StrnCaseCmp(p, "</script", 8) == 0 ||
+                       StrnCaseCmp(p, "</style", 7) == 0) {
                 skip = 0;
             } else if (!skip &&
-                       (strncasecmp(p, "<p", 2) == 0 || strncasecmp(p, "<br", 3) == 0 ||
-                        strncasecmp(p, "<li", 3) == 0 || strncasecmp(p, "<h", 2) == 0 ||
-                        strncasecmp(p, "<div", 4) == 0 || strncasecmp(p, "<tr", 3) == 0)) {
+                       (StrnCaseCmp(p, "<p", 2) == 0 || StrnCaseCmp(p, "<br", 3) == 0 ||
+                        StrnCaseCmp(p, "<li", 3) == 0 || StrnCaseCmp(p, "<h", 2) == 0 ||
+                        StrnCaseCmp(p, "<div", 4) == 0 || StrnCaseCmp(p, "<tr", 3) == 0)) {
                 if (t > 0 && text[t - 1] != '\n') text[t++] = '\n';
             }
             inTag = 1;
@@ -3357,25 +3380,34 @@ static void TermGrepWc(const char *cmd, const char *arg1, const char *arg2)
 }
 static void TermIfconfig(void)
 {
-    static const char *names[6] = {"eth0", "wlan0", "virtnet", "net0", "en0", "lo"};
-    int i, shown = 0;
+    /* No struct ifreq/ioctl here: LiteOS-A's net/if.h leaves ifreq
+     * incomplete. A UDP "connect" to the QEMU user-net gateway makes the
+     * stack pick the outgoing interface; getsockname then reveals the
+     * local address POSIX-style, without sending any packet. */
+    int shown = 0;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) {
         TermPrint("ifconfig: sockets unavailable (attach virtio-net in qemu)");
         printf("cybermode: net ifconfig result=no-socket\n");
         return;
     }
-    for (i = 0; i < 6; i++) {
-        struct ifreq ifr;
-        char buf[160];
-        memset(&ifr, 0, sizeof(ifr));
-        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", names[i]);
-        if (ioctl(s, SIOCGIFADDR, &ifr) == 0) {
-            struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
-            snprintf(buf, sizeof(buf), "%s inet %s", names[i], inet_ntoa(sin->sin_addr));
+    {
+        struct sockaddr_in gw;
+        struct sockaddr_in local;
+        socklen_t len = sizeof(local);
+        memset(&gw, 0, sizeof(gw));
+        gw.sin_family = AF_INET;
+        gw.sin_port = htons(53);
+        gw.sin_addr.s_addr = inet_addr("10.0.2.2");
+        memset(&local, 0, sizeof(local));
+        if (connect(s, (struct sockaddr *)&gw, sizeof(gw)) == 0 &&
+            getsockname(s, (struct sockaddr *)&local, &len) == 0 &&
+            local.sin_addr.s_addr != 0) {
+            char buf[160];
+            snprintf(g_netIp, sizeof(g_netIp), "%s", inet_ntoa(local.sin_addr));
+            snprintf(buf, sizeof(buf), "eth0 inet %s", g_netIp);
             TermPrint(buf);
-            shown++;
-            snprintf(g_netIp, sizeof(g_netIp), "%s", inet_ntoa(sin->sin_addr));
+            shown = 1;
         }
     }
     close(s);
@@ -6916,7 +6948,7 @@ static void *InputThread(void *arg)
         for (;;) {
             ssize_t n = read(fd, evs, sizeof(evs));
             if (n <= 0) {
-                usleep(10 * 1000);
+                SleepUs(10 * 1000);
                 continue;
             }
             {
@@ -6975,27 +7007,27 @@ int main(void)
     ClipAll();
     DrawBootSplash(12, "starting cybermode");
     FlushRect(0, 0, WIDTH, HEIGHT);
-    usleep(200 * 1000);
+    SleepUs(200 * 1000);
     RtcOpen();
     DrawBootSplash(38, "clock and storage");
     FlushRect(0, 0, WIDTH, HEIGHT);
-    usleep(200 * 1000);
+    SleepUs(200 * 1000);
     LoadNotes();
     TasksLoad();
     DrawBootSplash(62, "settings and apps");
     FlushRect(0, 0, WIDTH, HEIGHT);
-    usleep(200 * 1000);
+    SleepUs(200 * 1000);
     LoadSettings();
     ProbeConnectivity();
     EnsureDemoHap();
     DrawBootSplash(86, "connectivity probe");
     FlushRect(0, 0, WIDTH, HEIGHT);
-    usleep(200 * 1000);
+    SleepUs(200 * 1000);
     SysInfoRefresh();
     pthread_create(&th, NULL, InputThread, NULL);
     DrawBootSplash(100, "ready");
     FlushRect(0, 0, WIDTH, HEIGHT);
-    usleep(250 * 1000);
+    SleepUs(250 * 1000);
     printf("cybermode: boot splash done\n");
 
     prevPtrX = g_ptrX;
@@ -7152,7 +7184,7 @@ int main(void)
                    g_statFull, g_statPartial, g_statRects, g_ptrX, g_ptrY, g_events, g_clicks,
                    g_keys, g_screen);
         }
-        usleep(20 * 1000);
+        SleepUs(20 * 1000);
     }
     return 0;
 }
