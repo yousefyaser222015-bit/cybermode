@@ -412,19 +412,36 @@ tapui exit
 sleep 1
 grep -Fq 'cybermode: close Notes' <(serial) || { echo "EXIT APP did not close Notes after multitasking"; tail -40 "$LOG"; exit 1; }
 shot 28-desktop-clean.png
+# V16 mouse: sweep the pointer across the desktop in steps; the steady
+# check plus screenshots prove no trail is left behind.
+for fx in 0.15 0.30 0.45 0.60 0.75 0.85; do act move "$fx" 0.40; sleep 1; done
+shot 28b-mouse-sweep.png
 
-# V15 terminal: Unix commands, su prompt, cypkg local packages.
+# V16 terminal: Unix commands, su prompt, cypkg local packages.
 openapp 6 Terminal
 act type help; act key ret; sleep 1
-act type "echo cybermode-v15"; act key ret; sleep 1
+act type "echo cybermode-v16"; act key ret; sleep 1
 act type ls; act key ret; sleep 1
-grep -Fq 'cybermode: terminal echo cybermode-v15' <(serial) || { echo "terminal echo failed"; tail -40 "$LOG"; exit 1; }
+grep -Fq 'cybermode: terminal echo cybermode-v16' <(serial) || { echo "terminal echo failed"; tail -40 "$LOG"; exit 1; }
 act type su; act key ret; sleep 1
 grep -Fq 'cybermode: terminal su result=simulated' <(serial) || { echo "terminal su failed"; tail -40 "$LOG"; exit 1; }
 act type "cypkg install hello-notes"; act key ret; sleep 1
 grep -Fq 'cybermode: cypkg install hello-notes result=local-only' <(serial) || { echo "cypkg install failed"; tail -40 "$LOG"; exit 1; }
 act type ifconfig; act key ret; sleep 2
 grep -Fq 'cybermode: net ifconfig' <(serial) || { echo "ifconfig failed"; tail -40 "$LOG"; exit 1; }
+act type "ls /system/apps"; act key ret; sleep 1
+act type "file /system/apps/notes.cmap"; act key ret; sleep 1
+grep -Fq 'cybermode: terminal file /system/apps/notes.cmap kind=cmap' <(serial) || { echo "cmap file command failed"; tail -40 "$LOG"; exit 1; }
+act type apps; act key ret; sleep 1
+grep -Fq 'cybermode: terminal apps cmap=3' <(serial) || { echo "system apps not listed"; tail -40 "$LOG"; exit 1; }
+# default cypkg repo is https on github: this proves tls + cert verify
+act type "cypkg update"; act key ret; sleep 12
+grep -Fq 'cybermode: tls handshake raw.githubusercontent.com result=verified' <(serial) || { echo "cypkg https tls handshake failed"; tail -60 "$LOG"; exit 1; }
+grep -Fq 'cybermode: cypkg update result=ok' <(serial) || { echo "cypkg update over https failed"; tail -60 "$LOG"; exit 1; }
+act type "curl https://example.com/"; act key ret; sleep 12
+grep -Fq 'cybermode: tls handshake example.com result=verified' <(serial) || { echo "curl https tls failed"; tail -60 "$LOG"; exit 1; }
+grep -Fq 'result=https-200' <(serial) || { echo "curl https fetch failed"; tail -60 "$LOG"; exit 1; }
+shot 29b-terminal-https.png
 act type "cypkg repo http://10.0.2.2:8765/cypkg-index.txt"; act key ret; sleep 1
 act type "cypkg update"; act key ret; sleep 6
 grep -Fq 'cybermode: cypkg update result=ok' <(serial) || { echo "cypkg update over http failed"; tail -60 "$LOG"; exit 1; }
@@ -437,7 +454,7 @@ shot 29-terminal.png
 act type exit; act key ret; sleep 1
 closeapp Terminal
 
-# V15 browser: local pages by link, offline boundary in the log.
+# V16 browser: local pages by link, offline boundary in the log.
 openapp 7 Browser
 shot 30-browser.png
 tapui browserlink 1
@@ -448,6 +465,11 @@ for i in $(seq 1 24); do act key backspace; done
 act type "http://10.0.2.2:8765/"; act key ret; sleep 6
 grep -Fq 'cybermode: browser web done http 200' <(serial) || { echo "browser http fetch failed"; tail -60 "$LOG"; exit 1; }
 shot 30b-browser-web.png
+act key ret; sleep 1
+for i in $(seq 1 24); do act key backspace; done
+act type "https://example.com/"; act key ret; sleep 12
+grep -Fq 'cybermode: browser web done https 200' <(serial) || { echo "browser https fetch failed"; tail -60 "$LOG"; exit 1; }
+shot 30c-browser-https.png
 closeapp Browser
 
 openapp 8 Calendar
@@ -456,14 +478,14 @@ shot 31-calendar.png
 closeapp Calendar
 
 openapp 9 Tasks
-act type "ship v15"; act key ret; sleep 1
+act type "ship v16"; act key ret; sleep 1
 grep -Fq 'cybermode: tasks saved' <(serial) || { echo "task save failed"; tail -40 "$LOG"; exit 1; }
 tapui task 0
 sleep 1
 shot 32-tasks.png
 closeapp Tasks
 
-# V15 connectivity: preferences saved, hardware honestly not detected.
+# V16 connectivity: preferences saved, hardware honestly not detected.
 openapp 5 Settings
 tapui tab 1
 sleep 1
@@ -477,8 +499,32 @@ grep -Fq 'cybermode: setting bluetooth-pref on' <(serial) || { echo "bluetooth p
 shot 33-connectivity.png
 closeapp Settings
 
-# V15 HAP: recognised in Files, inspected, registered by the installer.
+# V16 packages: .cmap system apps read-only, .hap inspected + registered.
 openapp 2 Files
+SYSROW=$(serial | awk '/cybermode: files row/ && $5 == "sysapps" {print $4}' | tail -1)
+if [[ -z "$SYSROW" ]]; then
+  echo "system-apps entry is not in the Files list"
+  serial | grep 'cybermode: files row' || true
+  exit 1
+fi
+tapui row "$SYSROW"
+sleep 1
+grep -Fq 'cybermode: files enter /system/apps' <(serial) || { echo "did not enter /system/apps"; tail -40 "$LOG"; exit 1; }
+CMAPROW=$(serial | awk '/cybermode: files row/ && $5 == "cmap" {print $4}' | tail -1)
+if [[ -z "$CMAPROW" ]]; then
+  echo "no .cmap app in /system/apps"
+  serial | grep 'cybermode: files row' || true
+  exit 1
+fi
+tapui row "$CMAPROW"
+sleep 1
+grep -Fq 'cybermode: cmap info' <(serial) || { echo "cmap info failed"; tail -40 "$LOG"; exit 1; }
+shot 34b-cmap-info.png
+tapui list
+sleep 1
+tapui row 0
+sleep 1
+grep -Fq 'cybermode: files up to /storage/data' <(serial) || { echo "up from system apps failed"; tail -40 "$LOG"; exit 1; }
 HAPROW=$(serial | awk '/cybermode: files row/ && $5 == "hap" {print $4}' | tail -1)
 if [[ -z "$HAPROW" ]]; then
   echo "demo.hap is not recognised in the Files list"
@@ -583,7 +629,7 @@ for marker in \
   'cybermode: boot splash done' \
   'cybermode: probe wifi=' \
   'cybermode: open Terminal' \
-  'cybermode: terminal echo cybermode-v15' \
+  'cybermode: terminal echo cybermode-v16' \
   'cybermode: terminal su result=simulated' \
   'cybermode: cypkg install hello-notes result=local-only' \
   'cybermode: open Browser' \
@@ -599,6 +645,13 @@ for marker in \
   'cybermode: cypkg update result=ok' \
   'cybermode: cypkg install remote-notes result=remote-index' \
   'cybermode: browser web done http 200' \
+  'cybermode: browser web done https 200' \
+  'cybermode: tls handshake example.com result=verified' \
+  'cybermode: tls handshake raw.githubusercontent.com result=verified' \
+  'cybermode: system apps dir=/system/apps cmap=3 result=ready' \
+  'cybermode: files enter /system/apps' \
+  'cybermode: cmap info' \
+  'cybermode: terminal apps cmap=3' \
   'cybermode: close Settings'; do
   grep -Fq "$marker" <(serial) || { echo "missing QEMU test marker: $marker"; tail -100 "$LOG"; exit 1; }
 done

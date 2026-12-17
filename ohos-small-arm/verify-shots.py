@@ -33,13 +33,17 @@ EXPECTED = (
     "26-start-search.png",
     "27-search-clock.png",
     "28-desktop-clean.png",
+    "28b-mouse-sweep.png",
     "29-terminal.png",
+    "29b-terminal-https.png",
     "30-browser.png",
     "30b-browser-web.png",
+    "30c-browser-https.png",
     "31-calendar.png",
     "32-tasks.png",
     "33-connectivity.png",
     "34-hap-info.png",
+    "34b-cmap-info.png",
 )
 
 # Frames that legitimately look like the desktop: they are the proof that a window
@@ -52,6 +56,7 @@ DESKTOP_LIKE = {
     "21-minimized.png",
     "23-after-exit.png",
     "28-desktop-clean.png",
+    "28b-mouse-sweep.png",
 }
 
 

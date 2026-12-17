@@ -1651,7 +1651,7 @@ static void SaveNotes(void)
         (void)fwrite(g_notes, 1, g_notesLen, f);
     }
     fclose(f);
-    snprintf(g_status, sizeof(g_status), "NOTES SAVED %u BYTES", (unsigned)g_notesLen);
+    snprintf(g_status, sizeof(g_status), "notes saved %u bytes", (unsigned)g_notesLen);
     printf("cybermode: notes saved %lu bytes %d lines\n", (unsigned long)g_notesLen,
            NotesLineCount());
 }
@@ -1811,7 +1811,7 @@ static void CalcInputInner(char c)
 static void CalcInput(char c)
 {
     CalcInputInner(c);
-    snprintf(g_status, sizeof(g_status), "CALC %s", g_calcDisplay);
+    snprintf(g_status, sizeof(g_status), "calc %s", g_calcDisplay);
 }
 
 static char KeyCharacter(int code)
@@ -1935,6 +1935,12 @@ static void DirUp(void)
 /* Directories first, then files, each alphabetically: the list order must not
  * depend on the order the filesystem happens to return entries in. A leading ".."
  * stays at the top. */
+static int FileRank(char type)
+{
+    if (type == 'S' || type == 'D') return 0;
+    if (type == 'C' || type == 'H') return 1;
+    return 2;
+}
 static void SortFiles(void)
 {
     int first = (g_fileCount > 0 && g_fileTypes[0] == 'U') ? 1 : 0;
@@ -1945,7 +1951,7 @@ static void SortFiles(void)
         unsigned size = g_fileSizes[i];
         int j = i - 1;
         snprintf(name, sizeof(name), "%s", g_fileNames[i]);
-        while (j >= first && ((g_fileTypes[j] != 'D' && type == 'D') ||
+        while (j >= first && (FileRank(g_fileTypes[j]) > FileRank(type) ||
                               (g_fileTypes[j] == type && strcmp(g_fileNames[j], name) > 0))) {
             snprintf(g_fileNames[j + 1], sizeof(g_fileNames[j + 1]), "%s", g_fileNames[j]);
             g_fileTypes[j + 1] = g_fileTypes[j];
@@ -1975,14 +1981,145 @@ static void EnsureDemoHap(void)
     fclose(f);
     printf("cybermode: seeded demo.hap bytes=%lu\n", (unsigned long)sizeof(kDemoHap));
 }
-static int IsHapName(const char *name)
+static int HasExtCi(const char *name, const char *ext)
 {
     size_t n = strlen(name);
-    if (n < 4) return 0;
-    return name[n-4] == '.' &&
-           (name[n-3] == 'h' || name[n-3] == 'H') &&
-           (name[n-2] == 'a' || name[n-2] == 'A') &&
-           (name[n-1] == 'p' || name[n-1] == 'P');
+    size_t e = strlen(ext);
+    size_t i;
+    if (n <= e || name[n - e - 1] != '.') return 0;
+    for (i = 0; i < e; i++) {
+        char a = name[n - e + i];
+        char b = ext[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return 0;
+    }
+    return 1;
+}
+static int IsHapName(const char *name) { return HasExtCi(name, "hap"); }
+static int IsCmapName(const char *name) { return HasExtCi(name, "cmap"); }
+
+/* ---- .cmap system apps under /system/apps (read only) ----
+ * A .cmap is the Cybermode app package: a stored ZIP holding
+ * manifest.txt (name/version/entry/description) plus data files.
+ * V16 reads and displays packages; it never executes package code.
+ * The three built-in apps are seeded as real .cmap files in
+ * /system/apps at boot so Files, the launcher and the terminal all
+ * discover the same on-disk system apps. */
+static char g_systemAppsDir[96] = "/system/apps";
+static unsigned Crc32(const unsigned char *data, size_t len)
+{
+    unsigned crc = 0xFFFFFFFFu;
+    size_t i;
+    int k;
+    for (i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (k = 0; k < 8; k++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (unsigned)-(int)(crc & 1u));
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+static void Put16(unsigned char *b, int *o, unsigned v)
+{
+    b[(*o)++] = (unsigned char)(v & 0xFFu);
+    b[(*o)++] = (unsigned char)((v >> 8) & 0xFFu);
+}
+static void Put32(unsigned char *b, int *o, unsigned v)
+{
+    Put16(b, o, v & 0xFFFFu);
+    Put16(b, o, (v >> 16) & 0xFFFFu);
+}
+static void SeedCmap(const char *dir, const char *file, const char *app,
+                     const char *desc)
+{
+    char path[192];
+    char manifest[256];
+    char readme[192];
+    static unsigned char zip[2048];
+    int o = 0;
+    int cdStart;
+    int i;
+    FILE *f;
+    const char *names[2] = {"manifest.txt", "readme.txt"};
+    const char *bodies[2];
+    int offsets[2];
+    snprintf(path, sizeof(path), "%s/%s", dir, file);
+    f = fopen(path, "rb");
+    if (f != NULL) { fclose(f); return; }
+    snprintf(manifest, sizeof(manifest),
+             "name=%s\nversion=1.0\nentry=builtin:%s\nkind=system-app\n"
+             "description=%s\npermissions=read-only\n", app, app, desc);
+    snprintf(readme, sizeof(readme),
+             "%s is a built-in cybermode system app.\n"
+             "this .cmap package is read only in v16:\n"
+             "files shows its manifest, nothing executes.\n", app);
+    bodies[0] = manifest;
+    bodies[1] = readme;
+    for (i = 0; i < 2; i++) {
+        unsigned len = (unsigned)strlen(bodies[i]);
+        unsigned crc = Crc32((const unsigned char *)bodies[i], len);
+        offsets[i] = o;
+        Put32(zip, &o, 0x04034B50u); Put16(zip, &o, 20); Put16(zip, &o, 0);
+        Put16(zip, &o, 0); Put16(zip, &o, 0); Put16(zip, &o, 0);
+        Put32(zip, &o, crc); Put32(zip, &o, len); Put32(zip, &o, len);
+        Put16(zip, &o, (unsigned)strlen(names[i])); Put16(zip, &o, 0);
+        memcpy(zip + o, names[i], strlen(names[i])); o += (int)strlen(names[i]);
+        memcpy(zip + o, bodies[i], len); o += (int)len;
+    }
+    cdStart = o;
+    for (i = 0; i < 2; i++) {
+        unsigned len = (unsigned)strlen(bodies[i]);
+        unsigned crc = Crc32((const unsigned char *)bodies[i], len);
+        Put32(zip, &o, 0x02014B50u); Put16(zip, &o, 20); Put16(zip, &o, 20);
+        Put16(zip, &o, 0); Put16(zip, &o, 0); Put16(zip, &o, 0); Put16(zip, &o, 0);
+        Put32(zip, &o, crc); Put32(zip, &o, len); Put32(zip, &o, len);
+        Put16(zip, &o, (unsigned)strlen(names[i]));
+        Put16(zip, &o, 0); Put16(zip, &o, 0); Put16(zip, &o, 0); Put16(zip, &o, 0);
+        Put32(zip, &o, 0); Put32(zip, &o, (unsigned)offsets[i]);
+        memcpy(zip + o, names[i], strlen(names[i])); o += (int)strlen(names[i]);
+    }
+    Put32(zip, &o, 0x06054B50u); Put16(zip, &o, 0); Put16(zip, &o, 0);
+    Put16(zip, &o, 2); Put16(zip, &o, 2);
+    Put32(zip, &o, (unsigned)(o - cdStart)); Put32(zip, &o, (unsigned)cdStart);
+    Put16(zip, &o, 0);
+    f = fopen(path, "wb");
+    if (f == NULL) return;
+    (void)fwrite(zip, 1, (size_t)o, f);
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+}
+static void EnsureSystemApps(void)
+{
+    DIR *d;
+    mkdir("/system", 0755);
+    mkdir("/system/apps", 0755);
+    SeedCmap("/system/apps", "notes.cmap", "notes", "text notes");
+    SeedCmap("/system/apps", "browser.cmap", "browser", "http and https web");
+    SeedCmap("/system/apps", "terminal.cmap", "terminal", "unix console");
+    d = opendir("/system/apps");
+    if (d != NULL) {
+        struct dirent *e;
+        int found = 0;
+        while ((e = readdir(d)) != NULL) {
+            if (IsCmapName(e->d_name)) found++;
+        }
+        closedir(d);
+        if (found >= 3) {
+            snprintf(g_systemAppsDir, sizeof(g_systemAppsDir), "/system/apps");
+            printf("cybermode: system apps dir=/system/apps cmap=%d result=ready\n",
+                   found);
+            return;
+        }
+    }
+    /* rootfs not writable (host preview): fall back inside storage */
+    snprintf(g_systemAppsDir, sizeof(g_systemAppsDir), "%s/system-apps", STORAGE_DIR);
+    mkdir(g_systemAppsDir, 0755);
+    SeedCmap(g_systemAppsDir, "notes.cmap", "notes", "text notes");
+    SeedCmap(g_systemAppsDir, "browser.cmap", "browser", "http and https web");
+    SeedCmap(g_systemAppsDir, "terminal.cmap", "terminal", "unix console");
+    printf("cybermode: system apps dir=%s cmap=3 result=fallback\n", g_systemAppsDir);
 }
 
 static void LoadFiles(void)
@@ -2003,6 +2140,12 @@ static void LoadFiles(void)
         g_fileTypes[0] = 'U';
         g_fileSizes[0] = 0;
         g_fileCount = 1;
+    } else {
+        /* the system apps folder is one tap away from the storage root */
+        snprintf(g_fileNames[0], sizeof(g_fileNames[0]), "system-apps");
+        g_fileTypes[0] = 'S';
+        g_fileSizes[0] = 0;
+        g_fileCount = 1;
     }
     while ((entry = readdir(dir)) != NULL && g_fileCount < 32) {
         if (entry->d_name[0] == '.') {
@@ -2014,7 +2157,8 @@ static void LoadFiles(void)
         g_fileSizes[g_fileCount] = 0;
         if (stat(path, &st) == 0) {
             g_fileTypes[g_fileCount] = S_ISDIR(st.st_mode) ? 'D'
-                                       : (IsHapName(g_fileNames[g_fileCount]) ? 'H' : 'F');
+                                       : (IsHapName(g_fileNames[g_fileCount]) ? 'H'
+                                          : (IsCmapName(g_fileNames[g_fileCount]) ? 'C' : 'F'));
             g_fileSizes[g_fileCount] = S_ISDIR(st.st_mode) ? 0 : (unsigned)st.st_size;
         } else {
             g_fileTypes[g_fileCount] = 'F';
@@ -2031,66 +2175,111 @@ static void LoadFiles(void)
     for (i = 0; i < g_fileCount; i++) {
         printf("cybermode: files row %d %s %s\n", i,
                g_fileTypes[i] == 'D' ? "dir"
-               : (g_fileTypes[i] == 'U' ? "up" : (g_fileTypes[i] == 'H' ? "hap" : "file")),
+               : (g_fileTypes[i] == 'U' ? "up"
+                  : (g_fileTypes[i] == 'S' ? "sysapps"
+                     : (g_fileTypes[i] == 'H' ? "hap"
+                        : (g_fileTypes[i] == 'C' ? "cmap" : "file")))),
                g_fileNames[i]);
     }
 }
 
 
-/* .hap recognition: a HAP is a ZIP package. We parse local file headers
- * (bounded, no inflate) to list entries, and the installer copies the
- * package into storage and registers it. There is no HAP runtime, ability
- * loader or signature check in this image, and the UI says so. */
-static void HapInfoPreview(const char *path, const char *name)
+/* .cmap/.hap packages are ZIP containers. V16 inspects them read-only:
+ * bounded local-header parsing (entry count, name length, total size),
+ * path-traversal names are flagged, the manifest is shown when stored
+ * uncompressed, and nothing is extracted or executed. There is no HAP
+ * runtime or .cmap code loader in this image, and the UI says so. */
+static void PackageInfoPreview(const char *path, const char *name, int isCmap)
 {
-    static unsigned char data[16384];
+    static unsigned char data[65536];
     FILE *f = fopen(path, "rb");
     size_t n = 0;
     size_t off = 0;
     int entries = 0;
+    int unsafe = 0;
     int used = 0;
     struct stat st;
     long size = 0;
+    char manifest[640] = "";
     if (stat(path, &st) == 0) size = (long)st.st_size;
     if (f != NULL) {
         n = fread(data, 1, sizeof(data), f);
         fclose(f);
     }
     used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
-                     "HAP PACKAGE (Huawei/OpenHarmony format)\n"
-                     "name: %s\nsize: %ld bytes\n", name, size);
-    if (n >= 4 && data[0] == 'P' && data[1] == 'K') {
+                     "%s package (read only, no execution)\n"
+                     "name: %s\nsize: %ld bytes\n",
+                     isCmap ? "cmap cybermode app" : "hap huawei/openharmony",
+                     name, size);
+    if (size > 8 * 1024 * 1024) {
         used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
-                         "container: ZIP (PK) - entries:\n");
-        while (off + 30 <= n && entries < 12) {
-            unsigned nameLen, extraLen, compSize;
+                         "package too large to inspect safely (8mb cap)\n");
+    } else if (n >= 4 && data[0] == 'P' && data[1] == 'K') {
+        used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                         "container: zip - entries:\n");
+        while (off + 30 <= n && entries < 24) {
+            unsigned nameLen, extraLen, compSize, method;
+            char entry[84];
             if (!(data[off] == 'P' && data[off+1] == 'K' &&
                   data[off+2] == 3 && data[off+3] == 4)) break;
+            method = data[off+8] | (data[off+9] << 8);
             compSize = data[off+18] | (data[off+19] << 8) |
                        (data[off+20] << 16) | ((unsigned)data[off+21] << 24);
             nameLen = data[off+26] | (data[off+27] << 8);
             extraLen = data[off+28] | (data[off+29] << 8);
-            if (off + 30 + nameLen > n || nameLen > 80) break;
+            if (nameLen == 0 || nameLen > 80 || off + 30 + nameLen > n) break;
+            memcpy(entry, data + off + 30, nameLen);
+            entry[nameLen] = '\0';
+            if (entry[0] == '/' || strstr(entry, "../") != NULL ||
+                strcmp(entry, "..") == 0) {
+                unsafe++;
+            }
             used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
-                             "  %.*s (%u B)\n", (int)nameLen,
-                             (const char *)data + off + 30, compSize);
+                             "  %.60s (%u b%s)\n", entry, compSize,
+                             method == 0 ? "" : ", deflated");
+            if (method == 0 && manifest[0] == '\0' &&
+                (strcmp(entry, "manifest.txt") == 0 ||
+                 strcmp(entry, "module.json") == 0) &&
+                off + 30 + nameLen + extraLen + compSize <= n) {
+                unsigned mlen = compSize < sizeof(manifest) - 1
+                                    ? compSize : (unsigned)sizeof(manifest) - 1;
+                unsigned i;
+                memcpy(manifest, data + off + 30 + nameLen + extraLen, mlen);
+                manifest[mlen] = '\0';
+                for (i = 0; i < mlen; i++) {
+                    unsigned char c = (unsigned char)manifest[i];
+                    if (c != '\n' && (c < 32 || c > 126)) manifest[i] = '?';
+                }
+            }
             entries++;
+            if (off + 30 + nameLen + extraLen + compSize > n + 65536) break;
             off += 30 + nameLen + extraLen + compSize;
         }
         if (entries == 0) {
             used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
                              "  (no local entries parsed)\n");
         }
+        if (unsafe > 0) {
+            used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                             "warning: %d unsafe path(s) - never extracted\n",
+                             unsafe);
+        }
     } else {
         used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
-                         "container: not a ZIP package\n");
+                         "container: not a zip package\n");
+    }
+    if (manifest[0] != '\0') {
+        used += snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
+                         "manifest:\n%.500s\n", manifest);
     }
     snprintf(g_filePreview + used, sizeof(g_filePreview) - used,
-             "INSTALL copies + registers it. No HAP\n"
-             "runtime here: abilities will not run.\n");
+             "%s\n", isCmap ? "system app package: read only in v16."
+                            : "install copies + registers it. no hap runtime:\n"
+                              "abilities will not run.");
     g_filePreviewLen = strlen(g_filePreview);
     g_filePreviewError = 0;
-    printf("cybermode: hap info %s entries=%d size=%ld\n", name, entries, size);
+    printf("cybermode: %s info %s entries=%d size=%ld readonly=1\n",
+           isCmap ? "cmap" : "hap", name, entries, size);
 }
 static void HapInstall(void)
 {
@@ -2132,7 +2321,7 @@ static void HapInstall(void)
         fclose(r);
     }
     Notify("hap registered (no runtime)");
-    snprintf(g_status, sizeof(g_status), "HAP %.20s", g_filePreviewName);
+    snprintf(g_status, sizeof(g_status), "hap %.20s", g_filePreviewName);
     printf("cybermode: hap install %s result=registered bytes=%ld runtime=none\n",
            g_filePreviewName, total);
 }
@@ -2149,11 +2338,13 @@ static void OpenFilePreview(int index)
     snprintf(g_filePreviewName, sizeof(g_filePreviewName), "%s", g_fileNames[index]);
     snprintf(path, sizeof(path), "%s/%.55s", g_dir, g_filePreviewName);
     g_filePreviewError = 0;
-    if (IsHapName(g_filePreviewName)) {
-        HapInfoPreview(path, g_filePreviewName);
+    if (IsHapName(g_filePreviewName) || IsCmapName(g_filePreviewName)) {
+        int isCmap = IsCmapName(g_filePreviewName);
+        PackageInfoPreview(path, g_filePreviewName, isCmap);
         g_filePreviewOpen = 1;
         g_previewScroll = 0;
-        snprintf(g_status, sizeof(g_status), "HAP %.24s", g_filePreviewName);
+        snprintf(g_status, sizeof(g_status), "%s %.24s",
+                 isCmap ? "cmap" : "hap", g_filePreviewName);
         return;
     }
     fd = open(path, O_RDONLY, 0);
@@ -2164,6 +2355,22 @@ static void OpenFilePreview(int index)
     } else {
         n = read(fd, g_filePreview, sizeof(g_filePreview) - 1);
         close(fd);
+        if (n > 0) {
+            /* binary-safe preview: control bytes become dots, never raw */
+            ssize_t i;
+            int binary = 0;
+            for (i = 0; i < n; i++) {
+                unsigned char c = (unsigned char)g_filePreview[i];
+                if (c == 0) binary = 1;
+                if (c != '\n' && c != '\r' && c != '\t' && (c < 32 || c > 126)) {
+                    g_filePreview[i] = '.';
+                }
+            }
+            if (binary) {
+                printf("cybermode: files preview %s binary=1\n",
+                       g_filePreviewName);
+            }
+        }
         if (n < 0) {
             g_filePreviewError = 1;
             snprintf(g_filePreview, sizeof(g_filePreview), "read error");
@@ -2175,7 +2382,7 @@ static void OpenFilePreview(int index)
     }
     g_filePreviewOpen = 1;
     g_previewScroll = 0;
-    snprintf(g_status, sizeof(g_status), "PREVIEW %.24s", g_filePreviewName);
+    snprintf(g_status, sizeof(g_status), "preview %.24s", g_filePreviewName);
     if (g_filePreviewError) {
         printf("cybermode: files preview %s error\n", g_filePreviewName);
     } else {
@@ -2191,8 +2398,15 @@ static void EnterDir(int index)
         return;
     }
     if (g_fileTypes[index] == 'U') {
-        DirUp();
+        if (strcmp(g_dir, g_systemAppsDir) == 0) {
+            snprintf(g_dir, sizeof(g_dir), "%s", STORAGE_DIR);
+        } else {
+            DirUp();
+        }
         printf("cybermode: files up to %s\n", g_dir);
+    } else if (g_fileTypes[index] == 'S') {
+        snprintf(g_dir, sizeof(g_dir), "%s", g_systemAppsDir);
+        printf("cybermode: files enter %s\n", g_dir);
     } else {
         char next[96];
         snprintf(next, sizeof(next), "%s/%s", g_dir, g_fileNames[index]);
@@ -2203,12 +2417,13 @@ static void EnterDir(int index)
         printf("cybermode: files enter %s\n", g_dir);
     }
     LoadFiles();
-    snprintf(g_status, sizeof(g_status), "DIR %s", AtRoot() ? "storage" : g_dir + strlen(STORAGE_DIR) + 1);
+    snprintf(g_status, sizeof(g_status), "dir %.32s", g_dir);
     g_fullDirty = 1;
 }
 
 static const char *kAppNames[APP_COUNT];
-/* ================= V15 network: virtio-net + lwIP POSIX sockets =================
+static const char *kAppUiNames[APP_COUNT];
+/* ================= V16 network: virtio-net + lwIP POSIX sockets =================
  * The kernel image already carries the QEMU virtnet driver and the lwIP
  * stack (both are in the V14 binary); what was missing is a NIC on the
  * QEMU command line and socket code here. With
@@ -2216,9 +2431,9 @@ static const char *kAppNames[APP_COUNT];
  * the driver raises its interface with a static 10.0.2.x address and
  * gateway 10.0.2.2 (see device/qemu virtnet), and QEMU user networking
  * provides DNS at 10.0.2.3 and NAT to the real internet. This layer
- * speaks plain HTTP/1.0 and manual DNS over POSIX sockets. There is no
- * TLS library in the image, so https:// is reported honestly instead
- * of being faked. Fetches run on a worker thread so the desktop never
+ * speaks HTTP and manual DNS over POSIX sockets, and https through
+ * mbedtls with verified certificates (V16). Fetches run on a worker
+ * thread so the desktop never
  * freezes; the main loop applies the result when it lands. */
 
 #define NET_OUT_LINES 48
@@ -2406,7 +2621,218 @@ static int TcpConnectTimeout(struct in_addr ip, int port, int secs)
     return s;
 }
 
-/* fetch http://host[:port]/path into a malloc'd buffer (caller frees).
+
+/* ---- V16 TLS client over mbedtls (OpenHarmony third_party) ----
+ * Real certificate verification against a small embedded root bundle
+ * (DigiCert Global/Assured G2, ISRG Root X1, GlobalSign R3): SNI is set,
+ * authmode is VERIFY_REQUIRED, and a failed verify aborts the fetch --
+ * there is no insecure fallback. The host preview build has no mbedtls
+ * headers, so it compiles without CYBERMODE_TLS and says so honestly. */
+static int g_netTlsUsed = 0;
+#ifdef CYBERMODE_TLS
+#include "mbedtls/ssl.h"
+#include "mbedtls/entropy.h"
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/x509_crt.h"
+#include "mbedtls/error.h"
+static const char kCaRootsPem[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh\n"
+    "MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\n"
+    "d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBH\n"
+    "MjAeFw0xMzA4MDExMjAwMDBaFw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVT\n"
+    "MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j\n"
+    "b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IEcyMIIBIjANBgkqhkiG\n"
+    "9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/RrohCgiN9RlUyfuI\n"
+    "2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxpsMNzaHxmx\n"
+    "1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ\n"
+    "q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5Wz\n"
+    "tCO7TG1F8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQ\n"
+    "vIOlCsRnKPZzFBQ9RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAP\n"
+    "BgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV\n"
+    "5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcNAQELBQADggEBAGBnKJRvDkhj6zHd6mcY\n"
+    "1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVnNeyIv/iPsGEMNKSuIEyExtv4\n"
+    "NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2ZL7tcu7XUIOGZX1NG\n"
+    "Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91\n"
+    "8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe\n"
+    "pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl\n"
+    "MrY=\n"
+    "-----END CERTIFICATE-----\n"
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIDljCCAn6gAwIBAgIQC5McOtY5Z+pnI7/Dr5r0SzANBgkqhkiG9w0BAQsFADBl\n"
+    "MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\n"
+    "d3cuZGlnaWNlcnQuY29tMSQwIgYDVQQDExtEaWdpQ2VydCBBc3N1cmVkIElEIFJv\n"
+    "b3QgRzIwHhcNMTMwODAxMTIwMDAwWhcNMzgwMTE1MTIwMDAwWjBlMQswCQYDVQQG\n"
+    "EwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3d3cuZGlnaWNl\n"
+    "cnQuY29tMSQwIgYDVQQDExtEaWdpQ2VydCBBc3N1cmVkIElEIFJvb3QgRzIwggEi\n"
+    "MA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDZ5ygvUj82ckmIkzTz+GoeMVSA\n"
+    "n61UQbVH35ao1K+ALbkKz3X9iaV9JPrjIgwrvJUXCzO/GU1BBpAAvQxNEP4Htecc\n"
+    "biJVMWWXvdMX0h5i89vqbFCMP4QMls+3ywPgym2hFEwbid3tALBSfK+RbLE4E9Hp\n"
+    "EgjAALAcKxHad3A2m67OeYfcgnDmCXRwVWmvo2ifv922ebPynXApVfSr/5Vh88lA\n"
+    "bx3RvpO704gqu52/clpWcTs/1PPRCv4o76Pu2ZmvA9OPYLfykqGxvYmJHzDNw6Yu\n"
+    "YjOuFgJ3RFrngQo8p0Quebg/BLxcoIfhG69Rjs3sLPr4/m3wOnyqi+RnlTGNAgMB\n"
+    "AAGjQjBAMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQW\n"
+    "BBTOw0q5mVXyuNtgv6l+vVa1lzan1jANBgkqhkiG9w0BAQsFAAOCAQEAyqVVjOPI\n"
+    "QW5pJ6d1Ee88hjZv0p3GeDgdaZaikmkuOGybfQTUiaWxMTeKySHMq2zNixya1r9I\n"
+    "0jJmwYrA8y8678Dj1JGG0VDjA9tzd29KOVPt3ibHtX2vK0LRdWLjSisCx1BL4Gni\n"
+    "lmwORGYQRI+tBev4eaymG+g3NJ1TyWGqolKvSnAWhsI6yLETcDbYz+70CjTVW0z9\n"
+    "B5yiutkBclzzTcHdDrEcDcRjvq30FPuJ7KJBDkzMyFdA0G4Dqs0MjomZmWzwPDCv\n"
+    "ON9vvKO+KSAnq3T/EyJ43pdSVR6DtVQgA+6uwE9W3jfMw3+qBCe703e4YtsXfJwo\n"
+    "IhNzbM8m9Yop5w==\n"
+    "-----END CERTIFICATE-----\n"
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw\n"
+    "TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh\n"
+    "cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4\n"
+    "WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu\n"
+    "ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY\n"
+    "MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc\n"
+    "h77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+\n"
+    "0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6U\n"
+    "A5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW\n"
+    "T8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyH\n"
+    "B5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UC\n"
+    "B5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUv\n"
+    "KBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWn\n"
+    "OlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTn\n"
+    "jh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbw\n"
+    "qHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CI\n"
+    "rU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNV\n"
+    "HRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq\n"
+    "hkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZL\n"
+    "ubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ\n"
+    "3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KK\n"
+    "NFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5\n"
+    "ORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7Ur\n"
+    "TkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdC\n"
+    "jNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVc\n"
+    "oyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq\n"
+    "4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA\n"
+    "mRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d\n"
+    "emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=\n"
+    "-----END CERTIFICATE-----\n"
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIDXzCCAkegAwIBAgILBAAAAAABIVhTCKIwDQYJKoZIhvcNAQELBQAwTDEgMB4G\n"
+    "A1UECxMXR2xvYmFsU2lnbiBSb290IENBIC0gUjMxEzARBgNVBAoTCkdsb2JhbFNp\n"
+    "Z24xEzARBgNVBAMTCkdsb2JhbFNpZ24wHhcNMDkwMzE4MTAwMDAwWhcNMjkwMzE4\n"
+    "MTAwMDAwWjBMMSAwHgYDVQQLExdHbG9iYWxTaWduIFJvb3QgQ0EgLSBSMzETMBEG\n"
+    "A1UEChMKR2xvYmFsU2lnbjETMBEGA1UEAxMKR2xvYmFsU2lnbjCCASIwDQYJKoZI\n"
+    "hvcNAQEBBQADggEPADCCAQoCggEBAMwldpB5BngiFvXAg7aEyiie/QV2EcWtiHL8\n"
+    "RgJDx7KKnQRfJMsuS+FggkbhUqsMgUdwbN1k0ev1LKMPgj0MK66X17YUhhB5uzsT\n"
+    "gHeMCOFJ0mpiLx9e+pZo34knlTifBtc+ycsmWQ1z3rDI6SYOgxXG71uL0gRgykmm\n"
+    "KPZpO/bLyCiR5Z2KYVc3rHQU3HTgOu5yLy6c+9C7v/U9AOEGM+iCK65TpjoWc4zd\n"
+    "QQ4gOsC0p6Hpsk+QLjJg6VfLuQSSaGjlOCZgdbKfd/+RFO+uIEn8rUAVSNECMWEZ\n"
+    "XriX7613t2Saer9fwRPvm2L7DWzgVGkWqQPabumDk3F2xmmFghcCAwEAAaNCMEAw\n"
+    "DgYDVR0PAQH/BAQDAgEGMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFI/wS3+o\n"
+    "LkUkrk1Q+mOai97i3Ru8MA0GCSqGSIb3DQEBCwUAA4IBAQBLQNvAUKr+yAzv95ZU\n"
+    "RUm7lgAJQayzE4aGKAczymvmdLm6AC2upArT9fHxD4q/c2dKg8dEe3jgr25sbwMp\n"
+    "jjM5RcOO5LlXbKr8EpbsU8Yt5CRsuZRj+9xTaGdWPoO4zzUhw8lo/s7awlOqzJCK\n"
+    "6fBdRoyV3XpYKBovHd7NADdBj+1EbddTKJd+82cEHhXXipa0095MJ6RMG3NzdvQX\n"
+    "mcIfeg7jLQitChws/zyrVQ4PkX4268NXSb7hLi18YIvDQVETI53O9zJrlAGomecs\n"
+    "Mx86OyXShkDOOyyGeMlhLxS67ttVb9+E7gUJTb0o2HLO02JQZR7rkpeDMdmztcpH\n"
+    "WD9f\n"
+    "-----END CERTIFICATE-----\n"
+    ;
+struct TlsConn {
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_x509_crt ca;
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+    int sock;
+    int ready;
+};
+static int TlsBioSend(void *ctx, const unsigned char *buf, size_t len)
+{
+    int s = *(int *)ctx;
+    ssize_t n = send(s, buf, len, 0);
+    if (n < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    return (int)n;
+}
+static int TlsBioRecv(void *ctx, unsigned char *buf, size_t len)
+{
+    int s = *(int *)ctx;
+    ssize_t n = recv(s, buf, len, 0);
+    if (n < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    return (int)n;
+}
+static void TlsClose(struct TlsConn *t)
+{
+    if (t->ready) {
+        mbedtls_ssl_close_notify(&t->ssl);
+    }
+    mbedtls_ssl_free(&t->ssl);
+    mbedtls_ssl_config_free(&t->conf);
+    mbedtls_x509_crt_free(&t->ca);
+    mbedtls_ctr_drbg_free(&t->drbg);
+    mbedtls_entropy_free(&t->entropy);
+    t->ready = 0;
+}
+/* returns 0 on a verified handshake, negative mbedtls error otherwise */
+static int TlsOpen(struct TlsConn *t, int sock, const char *host)
+{
+    int ret;
+    static const char *pers = "cybermode-v16";
+    memset(t, 0, sizeof(*t));
+    t->sock = sock;
+    mbedtls_ssl_init(&t->ssl);
+    mbedtls_ssl_config_init(&t->conf);
+    mbedtls_x509_crt_init(&t->ca);
+    mbedtls_entropy_init(&t->entropy);
+    mbedtls_ctr_drbg_init(&t->drbg);
+    ret = mbedtls_ctr_drbg_seed(&t->drbg, mbedtls_entropy_func, &t->entropy,
+                                (const unsigned char *)pers, strlen(pers));
+    if (ret != 0) return ret;
+    ret = mbedtls_x509_crt_parse(&t->ca, (const unsigned char *)kCaRootsPem,
+                                 sizeof(kCaRootsPem));
+    if (ret < 0) return ret;
+    ret = mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT,
+                                      MBEDTLS_SSL_TRANSPORT_STREAM,
+                                      MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) return ret;
+    mbedtls_ssl_conf_authmode(&t->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&t->conf, &t->ca, NULL);
+    mbedtls_ssl_conf_rng(&t->conf, mbedtls_ctr_drbg_random, &t->drbg);
+    ret = mbedtls_ssl_setup(&t->ssl, &t->conf);
+    if (ret != 0) return ret;
+    ret = mbedtls_ssl_set_hostname(&t->ssl, host);
+    if (ret != 0) return ret;
+    mbedtls_ssl_set_bio(&t->ssl, &t->sock, TlsBioSend, TlsBioRecv, NULL);
+    while ((ret = mbedtls_ssl_handshake(&t->ssl)) != 0) {
+        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            return ret;
+        }
+    }
+    if (mbedtls_ssl_get_verify_result(&t->ssl) != 0) {
+        return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    }
+    t->ready = 1;
+    return 0;
+}
+static int TlsWriteAll(struct TlsConn *t, const char *buf, int len)
+{
+    int sent = 0;
+    while (sent < len) {
+        int n = mbedtls_ssl_write(&t->ssl, (const unsigned char *)buf + sent,
+                                  (size_t)(len - sent));
+        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+        if (n <= 0) return -1;
+        sent += n;
+    }
+    return sent;
+}
+static int TlsRead(struct TlsConn *t, char *buf, int len)
+{
+    for (;;) {
+        int n = mbedtls_ssl_read(&t->ssl, (unsigned char *)buf, (size_t)len);
+        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+        if (n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
+        return n;
+    }
+}
+#endif /* CYBERMODE_TLS */
+
+/* fetch http(s)://host[:port]/path into a malloc'd buffer (caller frees).
  * Follows up to 3 redirects. Returns HTTP status or -1, sets *err. */
 static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, int errLen)
 {
@@ -2429,16 +2855,17 @@ static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, i
         int respCap = 0;
         int status = 0;
         char *hdrEnd;
+        int useTls = 0;
         if (strncmp(cur, "https://", 8) == 0) {
-            snprintf(err, (size_t)errLen,
-                     "https needs tls, which this image does not have yet");
-            return -2;
-        }
-        if (strncmp(cur, "http://", 7) != 0) {
-            snprintf(err, (size_t)errLen, "only http:// urls are supported");
+            useTls = 1;
+            port = 443;
+            p = cur + 8;
+        } else if (strncmp(cur, "http://", 7) == 0) {
+            p = cur + 7;
+        } else {
+            snprintf(err, (size_t)errLen, "only http:// and https:// urls are supported");
             return -1;
         }
-        p = cur + 7;
         slash = strchr(p, '/');
         {
             int hlen = slash != NULL ? (int)(slash - p) : (int)strlen(p);
@@ -2453,7 +2880,7 @@ static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, i
             if (colon != NULL) {
                 port = atoi(colon + 1);
                 *colon = '\0';
-                if (port <= 0 || port > 65535) port = 80;
+                if (port <= 0 || port > 65535) port = useTls ? 443 : 80;
             }
         }
         snprintf(path, sizeof(path), "%s", slash != NULL ? slash : "/");
@@ -2461,15 +2888,68 @@ static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, i
             snprintf(err, (size_t)errLen, "dns failed for %s (no network?)", host);
             return -1;
         }
-        s = TcpConnectTimeout(ip, port, 5);
+        s = TcpConnectTimeout(ip, port, 8);
         if (s < 0) {
             snprintf(err, (size_t)errLen, "connect failed to %s:%d", host, port);
             return -1;
         }
         snprintf(req, sizeof(req),
-                 "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Cybermode/15\r\n"
+                 "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Cybermode/16\r\n"
                  "Accept: text/html,text/plain,*/*\r\nConnection: close\r\n\r\n",
                  path, host);
+#ifdef CYBERMODE_TLS
+        {
+            struct TlsConn tls;
+            int tlsOn = 0;
+            if (useTls) {
+                int tr = TlsOpen(&tls, s, host);
+                if (tr != 0) {
+                    char msg[64] = "";
+                    mbedtls_strerror(tr, msg, sizeof(msg));
+                    snprintf(err, (size_t)errLen, "tls failed for %s: %s (%d)",
+                             host, msg, tr);
+                    TlsClose(&tls);
+                    close(s);
+                    printf("cybermode: tls handshake %s result=failed err=%d\n",
+                           host, tr);
+                    return -1;
+                }
+                tlsOn = 1;
+                g_netTlsUsed = 1;
+                printf("cybermode: tls handshake %s result=verified\n", host);
+            }
+            if ((tlsOn ? TlsWriteAll(&tls, req, (int)strlen(req))
+                       : (int)send(s, req, strlen(req), 0)) < 0) {
+                if (tlsOn) TlsClose(&tls);
+                close(s);
+                snprintf(err, (size_t)errLen, "send failed");
+                return -1;
+            }
+            for (;;) {
+                ssize_t r;
+                if (respLen + 4096 + 1 > respCap) {
+                    char *nb;
+                    respCap = respCap == 0 ? 16384 : respCap * 2;
+                    if (respCap > 262144) break;
+                    nb = realloc(resp, (size_t)respCap);
+                    if (nb == NULL) break;
+                    resp = nb;
+                }
+                r = tlsOn ? TlsRead(&tls, resp + respLen, respCap - respLen - 1)
+                          : recv(s, resp + respLen, (size_t)(respCap - respLen - 1), 0);
+                if (r <= 0) break;
+                respLen += (int)r;
+                if (respLen >= 200000) break;
+            }
+            if (tlsOn) TlsClose(&tls);
+        }
+#else
+        if (useTls) {
+            close(s);
+            snprintf(err, (size_t)errLen,
+                     "https needs the mbedtls build (not in host preview)");
+            return -2;
+        }
         if (send(s, req, strlen(req), 0) < 0) {
             close(s);
             snprintf(err, (size_t)errLen, "send failed");
@@ -2486,11 +2966,11 @@ static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, i
                 resp = nb;
             }
             r = recv(s, resp + respLen, (size_t)(respCap - respLen - 1), 0);
-            if (r < 0) break;
-            if (r == 0) break;
+            if (r <= 0) break;
             respLen += (int)r;
             if (respLen >= 200000) break;
         }
+#endif
         close(s);
         if (resp == NULL || respLen == 0) {
             free(resp);
@@ -2520,7 +3000,7 @@ static int HttpFetch(const char *url, char **bodyOut, int *bodyLen, char *err, i
                 next[i] = '\0';
                 free(resp);
                 if (next[0] == '/') {
-                    snprintf(cur, sizeof(cur), "http://%s:%d%.150s", host, port, next);
+                    snprintf(cur, sizeof(cur), "%s://%s:%d%.150s", useTls ? "https" : "http", host, port, next);
                 } else {
                     snprintf(cur, sizeof(cur), "%.255s", next);
                 }
@@ -2641,19 +3121,20 @@ static void *NetWorker(void *arg)
     int status;
     (void)arg;
     g_netOutCount = 0;
+    g_netTlsUsed = 0;
     status = HttpFetch(g_netUrl, &body, &bodyLen, err, sizeof(err));
     if (status < 0) {
         snprintf(g_netStatus, sizeof(g_netStatus), "error: %.80s", err);
         NetOutLine(g_netStatus);
         if (status == -2) {
-            NetOutLine("try the http:// version of the address.");
+            NetOutLine("this build has no tls; the device build does.");
         }
         printf("cybermode: net fetch %s result=error %s\n", g_netUrl, err);
     } else {
-        snprintf(g_netStatus, sizeof(g_netStatus), "http %d - %d bytes from %s",
-                 status, bodyLen, g_netIp);
-        printf("cybermode: net fetch %s result=http-%d bytes=%d\n",
-               g_netUrl, status, bodyLen);
+        snprintf(g_netStatus, sizeof(g_netStatus), "%s %d - %d bytes from %s",
+                 g_netTlsUsed ? "https" : "http", status, bodyLen, g_netIp);
+        printf("cybermode: net fetch %s result=%s-%d bytes=%d\n",
+               g_netUrl, g_netTlsUsed ? "https" : "http", status, bodyLen);
         g_netUp = 1;
         if (g_netKind == 3) {
             /* cypkg index: save raw body for the main thread to parse */
@@ -2812,7 +3293,7 @@ static const struct Pkg *PkgFind(const char *name)
 #define PKG_REPO_PATH STORAGE_DIR "/cypkg-repo.txt"
 #define PKG_REPO_DEFAULT \
     "https://raw.githubusercontent.com/yousefyaser222015-bit/cybermode/" \
-    "cybermode-gui-v15/ohos-small-arm/cypkg-index.txt"
+    "cybermode-gui-v16/ohos-small-arm/cypkg-index.txt"
 static int PkgRemoteFind(const char *name, char *ver, int verLen, char *desc, int descLen)
 {
     FILE *f = fopen(PKG_INDEX_PATH, "r");
@@ -3103,15 +3584,19 @@ static void Cypkg(const char *arg1, const char *arg2)
 }
 
 
-static int TermResolve(const char *arg, char *out, size_t len)
+static int TermResolveMode(const char *arg, char *out, size_t len, int readOnly)
 {
-    /* resolve arg inside the storage jail; returns 0 when it would escape */
+    /* writes stay inside the storage jail; reads may also enter the
+     * read-only system apps folder (/system/apps). Returns 0 on escape. */
     char tmp[160];
     if (arg == NULL || arg[0] == '\0' || strcmp(arg, "~") == 0) {
         snprintf(out, len, "%s", STORAGE_DIR);
         return 1;
     }
-    if (arg[0] == '/') {
+    if (readOnly && strncmp(arg, "/system/apps", 12) == 0 &&
+        (arg[12] == '\0' || arg[12] == '/')) {
+        snprintf(tmp, sizeof(tmp), "%s%s", g_systemAppsDir, arg + 12);
+    } else if (arg[0] == '/') {
         snprintf(tmp, sizeof(tmp), "%s", arg);
     } else {
         snprintf(tmp, sizeof(tmp), "%s/%s", g_termCwd, arg);
@@ -3144,9 +3629,22 @@ static int TermResolve(const char *arg, char *out, size_t len)
     }
     {
         size_t sl = strlen(STORAGE_DIR);
-        return strncmp(out, STORAGE_DIR, sl) == 0 &&
-               (out[sl] == '\0' || out[sl] == '/');
+        size_t al = strlen(g_systemAppsDir);
+        if (strncmp(out, STORAGE_DIR, sl) == 0 &&
+            (out[sl] == '\0' || out[sl] == '/')) {
+            return 1;
+        }
+        return readOnly && strncmp(out, g_systemAppsDir, al) == 0 &&
+               (out[al] == '\0' || out[al] == '/');
     }
+}
+static int TermResolve(const char *arg, char *out, size_t len)
+{
+    return TermResolveMode(arg, out, len, 0);
+}
+static int TermResolveRead(const char *arg, char *out, size_t len)
+{
+    return TermResolveMode(arg, out, len, 1);
 }
 
 static void TermLs(const char *arg)
@@ -3156,8 +3654,8 @@ static void TermLs(const char *arg)
     struct dirent *e;
     int count = 0;
     char buf[128];
-    if (!TermResolve(arg, path, sizeof(path))) {
-        TermPrint("ls: outside the storage jail");
+    if (!TermResolveRead(arg, path, sizeof(path))) {
+        TermPrint("ls: outside the allowed folders");
         return;
     }
     d = opendir(path);
@@ -3196,8 +3694,8 @@ static void TermCat(const char *arg)
         TermPrint("usage: cat <file>");
         return;
     }
-    if (!TermResolve(arg, path, sizeof(path))) {
-        TermPrint("cat: outside the storage jail");
+    if (!TermResolveRead(arg, path, sizeof(path))) {
+        TermPrint("cat: outside the allowed folders");
         return;
     }
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -3315,7 +3813,7 @@ static void TermHeadTail(const char *cmd, const char *arg)
     FILE *f;
     char lines[64][128];
     int n = 0, i, start;
-    if (arg == NULL || !TermResolve(arg, path, sizeof(path))) {
+    if (arg == NULL || !TermResolveRead(arg, path, sizeof(path))) {
         TermPrintf("usage: %s <file>", cmd, "");
         return;
     }
@@ -3344,7 +3842,7 @@ static void TermGrepWc(const char *cmd, const char *arg1, const char *arg2)
     int hits = 0;
     const char *file = strcmp(cmd, "grep") == 0 ? arg2 : arg1;
     if (file == NULL || (strcmp(cmd, "grep") == 0 && arg1 == NULL) ||
-        !TermResolve(file, path, sizeof(path))) {
+        !TermResolveRead(file, path, sizeof(path))) {
         TermPrintf("usage: %s %s", cmd, strcmp(cmd, "grep") == 0 ? "<text> <file>" : "<file>");
         return;
     }
@@ -3376,6 +3874,139 @@ static void TermGrepWc(const char *cmd, const char *arg1, const char *arg2)
         TermPrint(buf);
     } else if (hits == 0) {
         TermPrint("(no matches)");
+    }
+}
+/* V16 unix additions: stat/file/hexdump/du/find, all bounded and
+ * read-only outside the storage jail. */
+static void TermStatFile(const char *cmd, const char *arg)
+{
+    char path[160];
+    struct stat st;
+    char buf[160];
+    if (arg == NULL || !TermResolveRead(arg, path, sizeof(path)) ||
+        stat(path, &st) != 0) {
+        TermPrintf("usage: %s <path>", cmd, "");
+        return;
+    }
+    if (strcmp(cmd, "file") == 0) {
+        const char *kind = S_ISDIR(st.st_mode) ? "directory"
+                           : IsCmapName(arg) ? "cmap cybermode app package (zip, read only)"
+                           : IsHapName(arg) ? "hap package (zip, read only)"
+                                            : "regular file";
+        snprintf(buf, sizeof(buf), "%s: %s, %lu bytes", arg, kind,
+                 (unsigned long)st.st_size);
+        TermPrint(buf);
+        printf("cybermode: terminal file %s kind=%s\n", arg,
+               IsCmapName(arg) ? "cmap" : (IsHapName(arg) ? "hap" : "other"));
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%s: %s %lu bytes mode %o", arg,
+             S_ISDIR(st.st_mode) ? "dir" : "file",
+             (unsigned long)st.st_size, (unsigned)(st.st_mode & 0777));
+    TermPrint(buf);
+    printf("cybermode: terminal stat %s size=%lu\n", arg,
+           (unsigned long)st.st_size);
+}
+static void TermHexdump(const char *arg)
+{
+    char path[160];
+    FILE *f;
+    unsigned char data[128];
+    size_t n;
+    size_t i;
+    if (arg == NULL || !TermResolveRead(arg, path, sizeof(path)) ||
+        (f = fopen(path, "rb")) == NULL) {
+        TermPrint("usage: hexdump <file>");
+        return;
+    }
+    n = fread(data, 1, sizeof(data), f);
+    fclose(f);
+    for (i = 0; i < n; i += 16) {
+        char buf[96];
+        int used = snprintf(buf, sizeof(buf), "%04lx  ", (unsigned long)i);
+        size_t j;
+        for (j = i; j < i + 16 && j < n; j++) {
+            used += snprintf(buf + used, sizeof(buf) - used, "%02x ", data[j]);
+        }
+        TermPrint(buf);
+    }
+    if (n == 0) TermPrint("(empty file)");
+    printf("cybermode: terminal hexdump %s bytes=%lu\n", arg, (unsigned long)n);
+}
+static long TermDuWalk(const char *path, int depth, int *files)
+{
+    DIR *d;
+    struct dirent *e;
+    long total = 0;
+    if (depth > 4 || *files > 256) return 0;
+    d = opendir(path);
+    if (d == NULL) return 0;
+    while ((e = readdir(d)) != NULL) {
+        char full[224];
+        struct stat st;
+        if (e->d_name[0] == '.') continue;
+        snprintf(full, sizeof(full), "%s/%.55s", path, e->d_name);
+        if (stat(full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            total += TermDuWalk(full, depth + 1, files);
+        } else {
+            total += (long)st.st_size;
+            (*files)++;
+        }
+    }
+    closedir(d);
+    return total;
+}
+static void TermDuFind(const char *cmd, const char *arg)
+{
+    char path[160];
+    char buf[160];
+    if (!TermResolveRead(arg, path, sizeof(path))) {
+        TermPrintf("usage: %s [path]", cmd, "");
+        return;
+    }
+    if (strcmp(cmd, "du") == 0) {
+        int files = 0;
+        long total = TermDuWalk(path, 0, &files);
+        snprintf(buf, sizeof(buf), "%ld bytes in %d files under %s",
+                 total, files, path);
+        TermPrint(buf);
+        printf("cybermode: terminal du bytes=%ld files=%d\n", total, files);
+        return;
+    }
+    /* find: bounded recursive listing */
+    {
+        int shown = 0;
+        /* simple two-level walk keeps stack and output bounded */
+        DIR *d = opendir(path);
+        struct dirent *e;
+        if (d == NULL) {
+            TermPrintf("find: cannot open %s", path, "");
+            return;
+        }
+        while ((e = readdir(d)) != NULL && shown < 32) {
+            char full[224];
+            struct stat st;
+            if (e->d_name[0] == '.') continue;
+            snprintf(full, sizeof(full), "%s/%.55s", path, e->d_name);
+            TermPrint(full);
+            shown++;
+            if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+                DIR *d2 = opendir(full);
+                struct dirent *e2;
+                if (d2 != NULL) {
+                    while ((e2 = readdir(d2)) != NULL && shown < 32) {
+                        if (e2->d_name[0] == '.') continue;
+                        snprintf(buf, sizeof(buf), "%.100s/%.40s", full, e2->d_name);
+                        TermPrint(buf);
+                        shown++;
+                    }
+                    closedir(d2);
+                }
+            }
+        }
+        closedir(d);
+        printf("cybermode: terminal find shown=%d\n", shown);
     }
 }
 static void TermIfconfig(void)
@@ -3468,7 +4099,9 @@ static void TermExec(char *cmdline)
         TermPrint("help ls cd pwd cat echo clear uname ps free df date");
         TermPrint("mkdir rmdir rm touch cp mv head tail grep wc env");
         TermPrint("id hostname uptime history which whoami su exit apps");
+        TermPrint("stat file hexdump du find basename dirname");
         TermPrint("ifconfig netstat ping curl wget cypkg version");
+        TermPrint("system apps: ls /system/apps (.cmap, read only)");
         TermPrint("cypkg list|update|repo|doctor|fix|info|install|remove");
     } else if (strcmp(cmd, "ls") == 0) {
         TermLs(arg1);
@@ -3479,7 +4112,7 @@ static void TermExec(char *cmdline)
         struct stat st;
         if (arg1 == NULL || strcmp(arg1, "~") == 0) {
             snprintf(g_termCwd, sizeof(g_termCwd), "%s", STORAGE_DIR);
-        } else if (TermResolve(arg1, path, sizeof(path)) &&
+        } else if (TermResolveRead(arg1, path, sizeof(path)) &&
                    stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
             snprintf(g_termCwd, sizeof(g_termCwd), "%.95s", path);
         } else {
@@ -3502,9 +4135,9 @@ static void TermExec(char *cmdline)
     } else if (strcmp(cmd, "clear") == 0) {
         g_termCount = 0;
     } else if (strcmp(cmd, "uname") == 0) {
-        TermPrint("cybermode v15 openharmony-5.0.3 liteos-a arm_virt cortex-a7");
+        TermPrint("cybermode v16 openharmony-5.0.3 liteos-a arm_virt cortex-a7");
     } else if (strcmp(cmd, "version") == 0) {
-        TermPrint("cybermode v15 - openharmony small 5.0.3 - liteos-a");
+        TermPrint("cybermode v16 - openharmony small 5.0.3 - liteos-a");
     } else if (strcmp(cmd, "ps") == 0) {
         TermPs();
     } else if (strcmp(cmd, "free") == 0) {
@@ -3541,7 +4174,7 @@ static void TermExec(char *cmdline)
         struct tm lt;
         if (now == 0) now = time(NULL);
         CairoNow(now, &lt, NULL);
-        snprintf(buf, sizeof(buf), "%s %02d %s %04d %02d:%02d:%02d CAIRO",
+        snprintf(buf, sizeof(buf), "%s %02d %s %04d %02d:%02d:%02d cairo",
                  kWday[lt.tm_wday % 7], lt.tm_mday, kMon[lt.tm_mon % 12],
                  lt.tm_year + 1900, lt.tm_hour, lt.tm_min, lt.tm_sec);
         TermPrint(buf);
@@ -3560,17 +4193,50 @@ static void TermExec(char *cmdline)
         }
     } else if (strcmp(cmd, "apps") == 0) {
         int i;
+        DIR *d;
+        struct dirent *e;
+        int cmap = 0;
         for (i = 0; i < APP_COUNT; i++) {
-            snprintf(buf, sizeof(buf), "  %-12s %s", kAppNames[i],
+            snprintf(buf, sizeof(buf), "  %-12s %s", kAppUiNames[i],
                      g_running[i] ? "running" : "closed");
             TermPrint(buf);
         }
+        TermPrint("system apps in /system/apps (.cmap, read only):");
+        d = opendir(g_systemAppsDir);
+        if (d != NULL) {
+            while ((e = readdir(d)) != NULL) {
+                if (!IsCmapName(e->d_name)) continue;
+                snprintf(buf, sizeof(buf), "  %s", e->d_name);
+                TermPrint(buf);
+                cmap++;
+            }
+            closedir(d);
+        }
+        printf("cybermode: terminal apps cmap=%d\n", cmap);
     } else if (strcmp(cmd, "mkdir") == 0 || strcmp(cmd, "rmdir") == 0 ||
                strcmp(cmd, "rm") == 0 || strcmp(cmd, "touch") == 0 ||
                strcmp(cmd, "cp") == 0 || strcmp(cmd, "mv") == 0) {
         TermFileOp(cmd, arg1, arg2);
     } else if (strcmp(cmd, "head") == 0 || strcmp(cmd, "tail") == 0) {
         TermHeadTail(cmd, arg1);
+    } else if (strcmp(cmd, "stat") == 0 || strcmp(cmd, "file") == 0) {
+        TermStatFile(cmd, arg1);
+    } else if (strcmp(cmd, "hexdump") == 0) {
+        TermHexdump(arg1);
+    } else if (strcmp(cmd, "du") == 0 || strcmp(cmd, "find") == 0) {
+        TermDuFind(cmd, arg1);
+    } else if (strcmp(cmd, "basename") == 0 || strcmp(cmd, "dirname") == 0) {
+        const char *slash = arg1 != NULL ? strrchr(arg1, '/') : NULL;
+        if (arg1 == NULL) TermPrintf("usage: %s <path>", cmd, "");
+        else if (strcmp(cmd, "basename") == 0) TermPrint(slash != NULL ? slash + 1 : arg1);
+        else if (slash == NULL) TermPrint(".");
+        else {
+            char dir[128];
+            int n = (int)(slash - arg1);
+            if (n == 0) n = 1;
+            snprintf(dir, sizeof(dir), "%.*s", n, arg1);
+            TermPrint(dir);
+        }
     } else if (strcmp(cmd, "grep") == 0 || strcmp(cmd, "wc") == 0) {
         TermGrepWc(cmd, arg1, arg2);
     } else if (strcmp(cmd, "env") == 0) {
@@ -3706,15 +4372,15 @@ static void TermKey(int code)
 struct Page { const char *url; const char *title; const char *body[10]; };
 static const struct Page kPages[] = {
     {"cybermode://home", "cybermode home",
-     {"welcome to cybermode v15.", "this browser loads real http pages over virtio-net,",
-      "plus local cybermode:// pages. https needs tls.", "",
-      "try http://example.com or a link below.", "", "", "", "", ""}},
+     {"welcome to cybermode v16.", "this browser loads real http and https pages",
+      "over virtio-net, plus local cybermode:// pages.", "",
+      "try https://example.com or a link below.", "", "", "", "", ""}},
     {"cybermode://about", "about cybermode",
      {"cybermode is a desktop for openharmony", "small 5.0.3 on liteos-a, qemu arm virt.",
-      "ten built-in apps, overlapping windows,", "a unix console, real http and cypkg.", "", "", "", "", "", ""}},
+      "ten built-in apps, overlapping windows,", "a unix console, https web and cypkg.", "", "", "", "", "", ""}},
     {"cybermode://help", "help",
-     {"terminal: type help for unix commands.", "cypkg update fetches a package index over http.",
-      "files recognises .hap packages.", "settings shows the virtio-net link state.",
+     {"terminal: type help for unix commands.", "cypkg update fetches its index over https.",
+      "files reads .cmap and .hap packages (read only).", "system apps live in /system/apps.", 
       "f3 switches windows. esc closes.", "", "", "", "", ""}},
     {"cybermode://apps", "apps",
      {"notes, calculator, files, clock, system,", "settings, terminal, browser, calendar,",
@@ -3823,13 +4489,12 @@ static void PollNetJob(void)
         printf("cybermode: browser web done %s lines=%d\n", g_netStatus, g_netOutCount);
     } else if (g_netKind == 3) {
         TermPrintf("cypkg: %s", g_netStatus, "");
-        if (strncmp(g_netStatus, "http 200", 8) == 0) {
+        if (strstr(g_netStatus, " 200 -") != NULL) {
             TermPrint("cypkg: index saved - run cypkg list");
             printf("cybermode: cypkg update result=ok\n");
         } else {
             TermPrint("cypkg: update failed - check network or repo url");
-            TermPrint("cypkg: https needs tls; set an http repo:");
-            TermPrint("  cypkg repo http://host/cypkg-index.txt");
+            TermPrint("cypkg: doctor checks paths; repo sets the source:");
             printf("cybermode: cypkg update result=failed\n");
         }
     } else {
@@ -3955,10 +4620,13 @@ static void TasksKey(int code)
 static const char *kAppNames[APP_COUNT] = {"Notes",  "Calculator", "Files",   "Clock",
                                            "System", "Settings",   "Terminal", "Browser",
                                            "Calendar", "Tasks"};
+static const char *kAppUiNames[APP_COUNT] = {"notes", "calculator", "files", "clock",
+                                             "system", "settings", "terminal", "browser",
+                                             "calendar", "tasks"};
 static const char *kAppShort[APP_COUNT] = {"notes", "calc", "files", "clock", "system",
                                            "config", "term", "web", "cal", "tasks"};
 static const char *kAppTags[APP_COUNT] = {"text", "math", "data", "time", "about",
-                                          "setup", "unix", "http web", "month", "todo"};
+                                          "setup", "unix", "https web", "month", "todo"};
 static const int kPinned[SHORTCUT_COUNT] = {6, 7, 0, 2, 9, 5};
 static const char *kAppHints[APP_COUNT] = {
     "type to write - enter new line - backspace deletes",
@@ -3968,7 +4636,7 @@ static const char *kAppHints[APP_COUNT] = {
     "read only - system facts from the board",
     "click a value to change it - saved at once",
     "type help - unix commands, network and cypkg",
-    "http web pages and cybermode:// local pages",
+    "http/https pages and cybermode:// local pages",
     "arrows or buttons change month",
     "type a task - enter adds - click done"
 };
@@ -4249,7 +4917,7 @@ static void FormatHm(const struct tm *lt, char *buf, size_t len)
     if (g_clock24) {
         snprintf(buf, len, "%02d:%02d", lt->tm_hour, lt->tm_min);
     } else {
-        snprintf(buf, len, "%d:%02d %s", Hour12(lt), lt->tm_min, lt->tm_hour < 12 ? "AM" : "PM");
+        snprintf(buf, len, "%d:%02d %s", Hour12(lt), lt->tm_min, lt->tm_hour < 12 ? "am" : "pm");
     }
 }
 
@@ -4259,7 +4927,7 @@ static void FormatHms(const struct tm *lt, char *buf, size_t len)
         snprintf(buf, len, "%02d:%02d:%02d", lt->tm_hour, lt->tm_min, lt->tm_sec);
     } else {
         snprintf(buf, len, "%d:%02d:%02d %s", Hour12(lt), lt->tm_min, lt->tm_sec,
-                 lt->tm_hour < 12 ? "AM" : "PM");
+                 lt->tm_hour < 12 ? "am" : "pm");
     }
 }
 
@@ -4474,7 +5142,7 @@ static void DrawCross(int x, int y, int s, uint32_t color)
 
 static void DrawStatusBar(void)
 {
-    const char *title = g_focus < 0 ? "desktop" : kAppNames[g_focus];
+    const char *title = g_focus < 0 ? "desktop" : kAppUiNames[g_focus];
     char line[64];
     int running = 0;
     int i;
@@ -4488,16 +5156,16 @@ static void DrawStatusBar(void)
     FillRect(0, STATUS_H - 1, WIDTH, 1, C_EDGE_HI);
     FillRect(0, STATUS_H - 2, 220, 2, C_ACCENT);
     DrawMark(14, 8, 16, C_ACCENT, C_BG2);
-    DrawText("CYBERMODE", 38, 9, 2, 3, C_ACCENT);
-    Panel(156, 5, TextWidth("v15", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
-    DrawText("v15", 165, 9, 2, 3, C_TEXT);
+    DrawText("cybermode", 38, 9, 2, 3, C_ACCENT);
+    Panel(156, 5, TextWidth("v16", 2, 3) + 18, 21, 7, C_ACCENT_D, C_ACCENT);
+    DrawText("v16", 165, 9, 2, 3, C_TEXT);
     FillRect(214, 9, 1, 14, C_EDGE);
     Panel(224, 5, TextWidth(title, 2, 3) + 24, 21, 7, C_PANEL, C_EDGE_HI);
     FillCircle(237, 15, 3, g_focus < 0 ? C_ACCENT : kAppColor[g_focus]);
     DrawText(title, 248, 9, 2, 3, C_TEXT);
     /* real system facts in the middle, refreshed quietly by the main loop */
     if (g_memOk) {
-        snprintf(line, sizeof(line), "ram free %lu MB", g_memFreeKb / 1024);
+        snprintf(line, sizeof(line), "ram free %lu mb", g_memFreeKb / 1024);
         DrawText(line, 420, 9, 2, 2, C_MUTED);
     }
     snprintf(line, sizeof(line), "%d running", running);
@@ -4546,19 +5214,19 @@ static void DrawTaskbar(void)
             RingCircle(d.x + d.w / 2, d.y + d.h - 4, 3, 1, kAppColor[i]);
         }
         if (dhot) {
-            int w = TextWidth(kAppNames[i], 2, 2) + 24;
+            int w = TextWidth(kAppUiNames[i], 2, 2) + 24;
             int tx = d.x + d.w / 2 - w / 2;
             if (tx < 4) {
                 tx = 4;
             }
             Panel(tx, TASKBAR_Y - 34, w, 26, 8, C_PANEL_HI, kAppColor[i]);
-            DrawTextCentered(kAppNames[i], tx + w / 2, TASKBAR_Y - 27, 2, 2, C_TEXT);
+            DrawTextCentered(kAppUiNames[i], tx + w / 2, TASKBAR_Y - 27, 2, 2, C_TEXT);
         }
     }
 
     snprintf(line, sizeof(line), "%.14s", g_status);
     DrawText(line, 612, TASKBAR_Y + 17, 2, 2, C_ACCENT_TEXT);
-    DrawTextRight("v15 arm virt", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
+    DrawTextRight("v16 arm virt", WIDTH - MARGIN, TASKBAR_Y + 8, 2, 3, C_TEXT);
     snprintf(line, sizeof(line), "%.24s", g_inputFd >= 0 ? g_inputName : "no input");
     DrawTextRight(line, WIDTH - MARGIN, TASKBAR_Y + 26, 2, 3, C_DIM);
 }
@@ -4577,9 +5245,9 @@ static void DrawStartMenu(void)
     FillCircle(m.x + 34, m.y + 34, 20, C_ACCENT_D);
     RingCircle(m.x + 34, m.y + 34, 20, 2, C_ACCENT);
     DrawMark(m.x + 22, m.y + 22, 24, C_TEXT, C_ACCENT_D);
-    DrawText("cybermode v15", m.x + 66, m.y + 16, 3, 3, C_TEXT);
+    DrawText("cybermode v16", m.x + 66, m.y + 16, 3, 3, C_TEXT);
     DrawText("ohos 5.0.3 liteos-a", m.x + 66, m.y + 40, 2, 2, C_MUTED);
-    snprintf(head, sizeof(head), "%d APPS", APP_COUNT);
+    snprintf(head, sizeof(head), "%d apps", APP_COUNT);
     Panel(m.x + m.w - 132, m.y + 16, 112, 30, 10, C_PANEL_HI, C_EDGE_HI);
     DrawTextCentered(head, m.x + m.w - 76, m.y + 24, 2, 2, C_ACCENT);
     /* search box: type to filter, Enter opens the first match */
@@ -4602,7 +5270,7 @@ static void DrawStartMenu(void)
         }
         FillRect(r.x + 14, r.y + 1, r.w - 28, 2, hot ? kAppColor[i] : kAppColorDark[i]);
         DrawAppIconTile(i, r.x + r.w / 2 - 22, r.y + 8 + (pressed ? 1 : 0), 44, hot, pressed);
-        DrawTextCentered(kAppNames[i], r.x + r.w / 2, r.y + 58, 2, 2, C_TEXT);
+        DrawTextCentered(kAppUiNames[i], r.x + r.w / 2, r.y + 58, 2, 2, C_TEXT);
         DrawTextCentered(kAppTags[i], r.x + r.w / 2, r.y + 76, 2, 2, C_DIM);
         if (g_running[i]) {
             FillCircle(r.x + r.w - 14, r.y + 14, 4, kAppColor[i]);
@@ -4707,14 +5375,14 @@ static void DrawHome(void)
         GlassPanel(hx, hy, hw, hh, 16, C_GLASS, 190, C_EDGE_HI);
         FillRect(hx + 18, hy + 2, hw - 36, 2, C_ACCENT);
         DrawMark(hx + 22, hy + 22, 44, C_ACCENT, C_PANEL);
-        DrawText("CYBERMODE", hx + 82, hy + 18, 4, 4, C_TEXT);
-        Panel(hx + 82 + TextWidth("CYBERMODE", 4, 4) + 14, hy + 20, 62, 26, 8, C_ACCENT_D,
+        DrawText("cybermode", hx + 82, hy + 18, 4, 4, C_TEXT);
+        Panel(hx + 82 + TextWidth("cybermode", 4, 4) + 14, hy + 20, 62, 26, 8, C_ACCENT_D,
               C_ACCENT);
-        DrawTextCentered("v15", hx + 82 + TextWidth("CYBERMODE", 4, 4) + 45, hy + 26, 2, 3,
+        DrawTextCentered("v16", hx + 82 + TextWidth("cybermode", 4, 4) + 45, hy + 26, 2, 3,
                          C_TEXT);
         if (now > 1600000000) {
             CairoNow(now, &lt, NULL);
-            snprintf(line, sizeof(line), "%s %02d %s %04d - CAIRO", kWday[lt.tm_wday % 7],
+            snprintf(line, sizeof(line), "%s %02d %s %04d - cairo", kWday[lt.tm_wday % 7],
                      lt.tm_mday, kMon[lt.tm_mon % 12], lt.tm_year + 1900);
             DrawText(line, hx + 84, hy + 58, 2, 3, C_MUTED);
         }
@@ -4743,7 +5411,7 @@ static void DrawHome(void)
                 DrawText("openharmony 5.0.3", cx + 16, cy + 40, 2, 2, C_TEXT);
                 DrawText("liteos-a cortex-a7", cx + 16, cy + 60, 2, 2, C_MUTED);
                 if (g_memOk) {
-                    snprintf(line, sizeof(line), "RAM %lu/%lu MB", g_memFreeKb / 1024,
+                    snprintf(line, sizeof(line), "ram %lu/%lu mb", g_memFreeKb / 1024,
                              g_memTotalKb / 1024);
                     DrawText(line, cx + 16, cy + 84, 2, 2, C_ACCENT_TEXT);
                 }
@@ -4753,7 +5421,7 @@ static void DrawHome(void)
                 DrawText("off-screen frame", cx + 16, cy + 84, 2, 2, C_ACCENT_TEXT);
             } else {
                 DrawText("tablet + keyboard", cx + 16, cy + 40, 2, 2, C_TEXT);
-                snprintf(line, sizeof(line), "EVENTS %06d", g_events);
+                snprintf(line, sizeof(line), "events %06d", g_events);
                 DrawText(line, cx + 16, cy + 60, 2, 2, C_MUTED);
                 DrawText(g_inputFd >= 0 ? "input ready" : "no input device", cx + 16, cy + 84,
                          2, 2, C_ACCENT_D);
@@ -4793,7 +5461,7 @@ static void DrawHome(void)
               hot ? C_ACCENT : C_EDGE_HI);
         DrawMark(b.x + 8, b.y + 7 + (pressed ? 1 : 0), 16, hot ? C_TEXT : C_ACCENT,
                  pressed ? C_ACCENT_D : C_PANEL);
-        DrawText("v15", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
+        DrawText("v16", b.x + 30, b.y + 8 + (pressed ? 1 : 0), 2, 3, C_TEXT);
     }
 }
 
@@ -4862,11 +5530,11 @@ static void DrawWindowChrome(int app)
     FillRect(g_winX + 1, g_winY + TITLE_H, WIN_W - 2, 2, kAppColor[app]);
 
     DrawAppIconTile(app, g_winX + 10, g_winY + 7, 30, grab, grab && g_btnDown);
-    DrawText(kAppNames[app], g_winX + 52, g_winY + 9, 2, 3,
+    DrawText(kAppUiNames[app], g_winX + 52, g_winY + 9, 2, 3,
              app == g_focus ? C_TEXT : C_MUTED);
     DrawText(kAppTags[app], g_winX + 52, g_winY + 27, 2, 2, C_DIM);
     if (g_winMax) {
-        DrawText("maximized", g_winX + 52 + TextWidth(kAppNames[app], 2, 3) + 18,
+        DrawText("maximized", g_winX + 52 + TextWidth(kAppUiNames[app], 2, 3) + 18,
                  g_winY + 9, 2, 2, kAppColor[app]);
     }
 
@@ -4990,7 +5658,7 @@ static void DrawNotesScreen(void)
     } else if (total == 1) {
         snprintf(foot, sizeof(foot), "1 line");
     } else {
-        snprintf(foot, sizeof(foot), "%d LINES", total);
+        snprintf(foot, sizeof(foot), "%d lines", total);
     }
     DrawText(foot, CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
     snprintf(foot, sizeof(foot), "%u BYTES SAVED", (unsigned)g_notesLen);
@@ -5154,15 +5822,15 @@ static void DrawFilesScreen(void)
             if (g_filePreviewLen + 1 >= sizeof(g_filePreview)) {
                 snprintf(note, sizeof(note), "preview capped at 2kb");
             } else if (total > fit) {
-                snprintf(note, sizeof(note), "FIRST %d OF %d LINES", fit, total);
+                snprintf(note, sizeof(note), "first %d of %d lines", fit, total);
             } else if (total == 1) {
                 snprintf(note, sizeof(note), "1 line");
             } else {
-                snprintf(note, sizeof(note), "%d LINES", total);
+                snprintf(note, sizeof(note), "%d lines", total);
             }
             DrawText(note, CX, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
         }
-        snprintf(line, sizeof(line), "%u BYTES READ ONLY", (unsigned)g_filePreviewLen);
+        snprintf(line, sizeof(line), "%u bytes read only", (unsigned)g_filePreviewLen);
         DrawTextRight(line, CX + CW, CONTENT_BOTTOM - 12, 2, 2, C_DIM);
         return;
     }
@@ -5176,7 +5844,7 @@ static void DrawFilesScreen(void)
         }
         DrawText(shown, CX, CY + 2, 2, 2, C_ACCENT);
     }
-    snprintf(line, sizeof(line), "%d ITEMS", g_fileCount);
+    snprintf(line, sizeof(line), "%d items", g_fileCount);
     DrawTextRight(line, CX + CW, CY + 2, 2, 2, C_MUTED);
     FillRect(CX, CY + 26, CW, 1, C_EDGE);
     if (!g_filesAvailable) {
@@ -5199,17 +5867,22 @@ static void DrawFilesScreen(void)
         DrawText(line, r.x + 42, r.y + 7, 2, 2, hot ? C_ACCENT : C_TEXT);
         if (g_fileTypes[idx] == 'D') {
             DrawTextRight("dir", r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
+        } else if (g_fileTypes[idx] == 'S') {
+            DrawTextRight("system apps", r.x + r.w - 12, r.y + 7, 2, 2, C_ACCENT);
         } else if (g_fileTypes[idx] == 'H') {
-            snprintf(line, sizeof(line), "HAP %u B", g_fileSizes[idx]);
+            snprintf(line, sizeof(line), "hap %u b", g_fileSizes[idx]);
             DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_WARN);
+        } else if (g_fileTypes[idx] == 'C') {
+            snprintf(line, sizeof(line), "cmap %u b", g_fileSizes[idx]);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_ACCENT);
         } else if (g_fileTypes[idx] == 'F') {
-            snprintf(line, sizeof(line), "%u B", g_fileSizes[idx]);
+            snprintf(line, sizeof(line), "%u b", g_fileSizes[idx]);
             DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
         }
             row++;
         }
         if (g_fileScroll + row < g_fileCount || g_fileScroll > 0) {
-            snprintf(line, sizeof(line), "ITEMS %d-%d OF %d - PGDN MORE",
+            snprintf(line, sizeof(line), "items %d-%d of %d - pgdn more",
                      g_fileCount ? g_fileScroll + 1 : 0, g_fileScroll + row, g_fileCount);
             DrawText(line, CX + 4, CONTENT_BOTTOM - 12, 2, 2, C_MUTED);
         }
@@ -5294,7 +5967,7 @@ static void DrawClockScreen(void)
     DrawTextCentered("cairo local time", cx, CY + CH - 26, 2, 2, C_DIM);
 
     Panel(CX + 396, CY, CW - 396, CH, 12, C_PANEL_HI, C_EDGE);
-    DrawText("UTC", CX + 412, CY + 12, 2, 2, C_ACCENT);
+    DrawText("utc", CX + 412, CY + 12, 2, 2, C_ACCENT);
     FormatHm(&gt, line, sizeof(line));
     DrawTextCentered(line, CX + 396 + (CW - 396) / 2, CY + 22, 6, 5, C_TEXT);
     snprintf(line, sizeof(line), "%02d:%02d:%02d", gt.tm_hour, gt.tm_min, gt.tm_sec);
@@ -5329,7 +6002,7 @@ static void DrawSystemScreen(void)
     int split = CX + 560;
 
     if (g_memOk) {
-        snprintf(mem, sizeof(mem), "%lu FREE OF %lu MB", g_memFreeKb / 1024, g_memTotalKb / 1024);
+        snprintf(mem, sizeof(mem), "%lu free of %lu mb", g_memFreeKb / 1024, g_memTotalKb / 1024);
     } else {
         snprintf(mem, sizeof(mem), "1 GB");
     }
@@ -5364,7 +6037,7 @@ static void DrawSystemScreen(void)
     }
     FillRect(split, CY + 12, 1, CH - 24, C_EDGE);
     DrawAppIcon(4, split + 56, CY + 18, 64, C_ACCENT_D, C_PANEL_HI);
-    DrawTextCentered("cybermode v15", split + 96, CY + 92, 2, 3, C_TEXT);
+    DrawTextCentered("cybermode v16", split + 96, CY + 92, 2, 3, C_TEXT);
     snprintf(up, sizeof(up), "%d BUILT-IN APPS", APP_COUNT);
     DrawTextCentered(up, split + 96, CY + 114, 2, 2, C_MUTED);
     DrawTextCentered("github actions build", split + 96, CY + 134, 2, 2, C_DIM);
@@ -5535,7 +6208,7 @@ static void DrawBrowserScreen(void)
         Panel(r.x, r.y, r.w, r.h, 8, hot ? C_TILE_HI : C_TILE, hot ? C_ACCENT : C_EDGE);
         DrawTextInRect(kPages[i].url + 12, r, 0, 2, hot ? C_ACCENT_TEXT : C_MUTED);
     }
-    DrawText("http web viewer - no https/tls or javascript yet",
+    DrawText("web viewer - http and https, no javascript yet",
              CX + 16, CONTENT_BOTTOM - 24, 2, 2, C_DIM);
 }
 static void DrawCalendarScreen(void)
@@ -5646,7 +6319,7 @@ static void DrawBootSplash(int pct, const char *stage)
     RingCircle(WIDTH / 2, 168, 92, 1, C_EDGE);
     RingCircle(WIDTH / 2, 168, 68, 1, C_GLOW);
     DrawMark(WIDTH / 2 - 36, 132, 72, C_ACCENT, C_BG2);
-    DrawTextCentered("CYBERMODE", WIDTH / 2, 238, 5, 5, C_TEXT);
+    DrawTextCentered("cybermode", WIDTH / 2, 238, 5, 5, C_TEXT);
     DrawTextCentered("openharmony small - liteos-a", WIDTH / 2, 288, 2, 2, C_MUTED);
     FillRoundRect(bx, by, 340, 8, 4, C_TILE);
     if (pct > 0) {
@@ -5677,7 +6350,7 @@ static void DrawSurprise(void)
     RingCircle(x + w / 2, y + 74, 25, 1, C_ACCENT_D);
     DrawMark(x + w / 2 - 16, y + 58, 32, C_ACCENT, C_PANEL);
     DrawTextCentered("surprise!", x + w / 2, y + 118, 4, 4, C_TEXT);
-    DrawTextCentered("cybermode v15 IS READY", x + w / 2, y + 152, 2, 3, C_ACCENT);
+    DrawTextCentered("cybermode v16 is ready", x + w / 2, y + 152, 2, 3, C_ACCENT);
     DrawTextCentered("built while you were away", x + w / 2, y + 172, 2, 2, C_MUTED);
     for (i = 0; i < APP_COUNT; i++) {
         DrawAppIconTile(i, x + 55 + i * 30, y + 194, 26, 0, 0);
@@ -5688,7 +6361,7 @@ static void DrawSurprise(void)
 static void Notify(const char *text)
 {
     snprintf(g_toast, sizeof(g_toast), "%s", text);
-    g_toastTicks = 150; /* about 3 s at the 20 ms loop tick */
+    g_toastTicks = 250; /* about 3 s at the 12 ms loop tick */
     g_fullDirty = 1;
 }
 
@@ -5826,7 +6499,7 @@ static void ClockHmText(char *buf, size_t len)
 static struct Rect HeaderClockRect(void)
 {
     struct Rect r;
-    r.w = TextWidth("00:00 PM", 3, 4) + 22;
+    r.w = TextWidth("00:00 pm", 3, 4) + 22;
     r.x = WIDTH - MARGIN - r.w;
     r.y = 6;
     r.h = 22;
@@ -5873,12 +6546,19 @@ static void DrawPointer(int x, int y)
     }
 }
 
-static void DrawOverlays(void)
+static void DrawClockOverlay(void)
 {
     char line[32];
     ClockHmText(line, sizeof(line));
     DrawTextRight(line, WIDTH - MARGIN, 7, 3, 4, C_TEXT);
     FillCircle(WIDTH - MARGIN - TextWidth(line, 3, 4) - 14, 16, 3, C_ACCENT);
+}
+/* preview compose only: the real presenter never bakes the pointer
+ * into g_back (see FlushWithPointer), or partial repaints would leave
+ * pointer ghosts behind in windows -- the V15 trail bug. */
+static void DrawOverlays(void)
+{
+    DrawClockOverlay();
     DrawPointer(g_ptrX, g_ptrY);
 }
 
@@ -5992,35 +6672,106 @@ static void FlushRect(int x, int y, int w, int h)
     }
 }
 
+/* where the pointer is currently visible on the scanout */
+static int g_ptrShownX = -100;
+static int g_ptrShownY = -100;
+
+/* Publish one rectangle with the pointer composited on top, without
+ * ever baking pointer pixels into g_back: save the scene under the
+ * cursor, draw the cursor, flush, restore the scene. g_back always
+ * holds the clean scene, so any later partial repaint is ghost-free. */
+static void FlushWithPointer(struct Rect r)
+{
+    struct Rect pr = PointerRect(g_ptrX, g_ptrY);
+    int x0 = pr.x > r.x ? pr.x : r.x;
+    int y0 = pr.y > r.y ? pr.y : r.y;
+    int x1 = pr.x + pr.w < r.x + r.w ? pr.x + pr.w : r.x + r.w;
+    int y1 = pr.y + pr.h < r.y + r.h ? pr.y + pr.h : r.y + r.h;
+    static uint32_t under[14 * 19];
+    int j;
+    if (x1 <= x0 || y1 <= y0) {
+        FlushRect(r.x, r.y, r.w, r.h);
+        return;
+    }
+    for (j = y0; j < y1; j++) {
+        memcpy(under + (j - y0) * 14, g_back + (size_t)j * WIDTH + x0,
+               (size_t)(x1 - x0) * sizeof(uint32_t));
+    }
+    ClipRect(r.x, r.y, r.w, r.h);
+    DrawPointer(g_ptrX, g_ptrY);
+    ClipAll();
+    FlushRect(r.x, r.y, r.w, r.h);
+    for (j = y0; j < y1; j++) {
+        memcpy(g_back + (size_t)j * WIDTH + x0, under + (j - y0) * 14,
+               (size_t)(x1 - x0) * sizeof(uint32_t));
+    }
+}
+
 static void RenderFrame(void)
 {
+    int ptrMoved = (g_ptrX != g_ptrShownX || g_ptrY != g_ptrShownY);
     if (g_fullDirty) {
+        struct Rect full = {0, 0, WIDTH, HEIGHT};
         ClipAll();
         DrawScene();
-        DrawOverlays();
+        DrawClockOverlay();
         ClipAll();
-        FlushRect(0, 0, WIDTH, HEIGHT);
+        FlushWithPointer(full);
         g_statFull++;
         g_fullDirty = 0;
         g_dirtyCount = 0;
+        g_ptrShownX = g_ptrX;
+        g_ptrShownY = g_ptrY;
         return;
     }
     if (g_dirtyCount == 0) {
+        if (!ptrMoved) {
+            return;
+        }
+        /* fast pointer path: no scene recompose at all. Restore the old
+         * cursor box from the clean scene, composite the new one. This
+         * is what makes movement smooth under TCG. */
+        {
+            struct Rect oldR = PointerRect(g_ptrShownX, g_ptrShownY);
+            struct Rect newR = PointerRect(g_ptrX, g_ptrY);
+            if (g_ptrShownX >= 0) {
+                FlushRect(oldR.x, oldR.y, oldR.w, oldR.h);
+            }
+            FlushWithPointer(newR);
+            g_statRects += 2;
+        }
+        g_ptrShownX = g_ptrX;
+        g_ptrShownY = g_ptrY;
         return;
     }
     {
         int i;
+        int covered = 0;
+        struct Rect pr = PointerRect(g_ptrX, g_ptrY);
+        if (ptrMoved && g_ptrShownX >= 0) {
+            struct Rect oldR = PointerRect(g_ptrShownX, g_ptrShownY);
+            FlushRect(oldR.x, oldR.y, oldR.w, oldR.h);
+        }
         for (i = 0; i < g_dirtyCount; i++) {
             struct Rect r = g_dirty[i];
             ClipRect(r.x, r.y, r.w, r.h);
             DrawScene();
-            DrawOverlays();
+            DrawClockOverlay();
             ClipAll();
-            FlushRect(r.x, r.y, r.w, r.h);
+            FlushWithPointer(r);
+            if (pr.x >= r.x && pr.y >= r.y && pr.x + pr.w <= r.x + r.w &&
+                pr.y + pr.h <= r.y + r.h) {
+                covered = 1;
+            }
             g_statRects++;
         }
         g_statPartial++;
         g_dirtyCount = 0;
+        if (ptrMoved && !covered) {
+            FlushWithPointer(pr);
+        }
+        g_ptrShownX = g_ptrX;
+        g_ptrShownY = g_ptrY;
     }
 }
 
@@ -6188,7 +6939,7 @@ static void FocusApp(int app)
     }
     ZRaise(app);
     SyncFocus();
-    snprintf(g_status, sizeof(g_status), "focus %s", kAppNames[app]);
+    snprintf(g_status, sizeof(g_status), "focus %s", kAppUiNames[app]);
     g_fullDirty = 1;
     printf("cybermode: focus %s\n", kAppNames[app]);
     LogUiRects();
@@ -6247,6 +6998,7 @@ static void OpenApp(int app)
         } else if (app == 2) {
             LoadNotes();
             EnsureDemoHap();
+    EnsureSystemApps();
             LoadFiles();
             printf("cybermode: files notes bytes %lu\n", (unsigned long)g_notesLen);
         }
@@ -6262,7 +7014,7 @@ static void OpenApp(int app)
         g_animApp = app;
     }
     snprintf(g_status, sizeof(g_status), "%s %s", wasMinimized ? "restored" : "opened",
-             kAppNames[app]);
+             kAppUiNames[app]);
     g_fullDirty = 1;
     printf("cybermode: open %s\n", kAppNames[app]);
     if (wasMinimized) {
@@ -6430,7 +7182,7 @@ static void CloseWindowApp(int app)
     }
     g_anim = 0;
     SyncFocus();
-    snprintf(g_status, sizeof(g_status), "closed %s", kAppNames[app]);
+    snprintf(g_status, sizeof(g_status), "closed %s", kAppUiNames[app]);
     g_fullDirty = 1;
     printf("cybermode: close %s\n", kAppNames[app]);
     if (g_focus >= 0) {
@@ -6448,7 +7200,7 @@ static void MinimizeWindowApp(int app)
     ZRemove(app);
     g_anim = 0;
     SyncFocus();
-    snprintf(g_status, sizeof(g_status), "minimized %s", kAppNames[app]);
+    snprintf(g_status, sizeof(g_status), "minimized %s", kAppUiNames[app]);
     g_fullDirty = 1;
     printf("cybermode: minimize %s\n", kAppNames[app]);
     if (g_focus >= 0) {
@@ -6468,7 +7220,7 @@ static void ToggleMaximizeApp(int app)
         g_winY = g_appNormY[app];
         g_winW = g_appNormW[app];
         g_winH = g_appNormH[app];
-        snprintf(g_status, sizeof(g_status), "restored %s", kAppNames[app]);
+        snprintf(g_status, sizeof(g_status), "restored %s", kAppUiNames[app]);
         printf("cybermode: unmaximize %s\n", kAppNames[app]);
     } else {
         g_appNormX[app] = g_winX;
@@ -6481,7 +7233,7 @@ static void ToggleMaximizeApp(int app)
         g_winY = STATUS_H + 8;
         g_winW = WIDTH - 24;
         g_winH = TASKBAR_Y - STATUS_H - 16;
-        snprintf(g_status, sizeof(g_status), "maximized %s", kAppNames[app]);
+        snprintf(g_status, sizeof(g_status), "maximized %s", kAppUiNames[app]);
         printf("cybermode: maximize %s\n", kAppNames[app]);
     }
     g_appMax[app] = g_winMax;
@@ -6653,7 +7405,8 @@ static void HandleClick(int x, int y)
         case HIT_FILE:
             FocusApp(app);
             if (index >= 0 && index < g_fileCount) {
-                if (g_fileTypes[index] == 'F' || g_fileTypes[index] == 'H') {
+                if (g_fileTypes[index] == 'F' || g_fileTypes[index] == 'H' ||
+                    g_fileTypes[index] == 'C') {
                     OpenFilePreview(index);
                     g_fullDirty = 1;
                 } else {
@@ -6983,8 +7736,6 @@ int main(void)
     int lastHitKind = HIT_NONE;
     int lastHitIndex = -1;
     int lastBtnDown = 0;
-    int prevPtrX;
-    int prevPtrY;
     int prevMinute = -1;
     char lastHm[16] = "";
     char lastSec[16] = "";
@@ -7030,8 +7781,6 @@ int main(void)
     SleepUs(250 * 1000);
     printf("cybermode: boot splash done\n");
 
-    prevPtrX = g_ptrX;
-    prevPtrY = g_ptrY;
     g_fullDirty = 1;
     RenderFrame();
     LogUiRects();
@@ -7116,12 +7865,8 @@ int main(void)
             lastHitKind = g_hitKind;
             lastHitIndex = g_hitIndex;
         }
-        if (g_ptrX != prevPtrX || g_ptrY != prevPtrY) {
-            MarkDirtyRect(PointerRect(prevPtrX, prevPtrY));
-            MarkDirtyRect(PointerRect(g_ptrX, g_ptrY));
-            prevPtrX = g_ptrX;
-            prevPtrY = g_ptrY;
-        }
+        /* pointer motion is presented by RenderFrame's fast path;
+         * it must not damage scene rectangles (that was the lag) */
         ClockHmText(hm, sizeof(hm));
         if (strcmp(hm, lastHm) != 0) {
             snprintf(lastHm, sizeof(lastHm), "%s", hm);
@@ -7184,7 +7929,7 @@ int main(void)
                    g_statFull, g_statPartial, g_statRects, g_ptrX, g_ptrY, g_events, g_clicks,
                    g_keys, g_screen);
         }
-        SleepUs(20 * 1000);
+        SleepUs(12 * 1000);
     }
     return 0;
 }

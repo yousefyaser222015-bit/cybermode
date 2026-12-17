@@ -65,7 +65,9 @@ lite_component("apps") {
 executable("cybermode") {
   sources = [ "src/cybermode_fb.c" ]
   cflags = [ "-O2", "-Wall", "-Wno-unused-parameter" ]
-  deps = []
+  defines = [ "CYBERMODE_TLS=1" ]
+  include_dirs = [ "//third_party/mbedtls/include" ]
+  deps = [ "//third_party/mbedtls:mbedtls_shared" ]
   ldflags = [ "-lpthread" ]
 }
 """
@@ -79,6 +81,8 @@ INIT_CFG = {
                 "chmod 0755 /storage/data",
                 "mkdir /storage/data/log",
                 "chmod 0755 /storage/data/log",
+                "mkdir /system/apps",
+                "chmod 0755 /system/apps",
             ],
         },
         {"name": "init", "cmds": ["start cybermode", "start mksh"]},
@@ -160,7 +164,7 @@ def main():
     shutil.copyfile(SRC_APP, os.path.join(PRODUCT, "apps/src/cybermode_fb.c"))
     with open(os.path.join(PRODUCT, "apps/BUILD.gn"), "w") as f:
         f.write(APPS_BUILD_GN)
-    print("app: lightweight framebuffer desktop with Notes, Calculator, Files, Clock, and System")
+    print("app: cybermode v16 desktop (https via mbedtls, .cmap/.hap read-only, /system/apps)")
 
     with open(os.path.join(PRODUCT, "init_configs/init_liteos_a_arm_virt.cfg"), "w") as f:
         json.dump(INIT_CFG, f, indent=2)

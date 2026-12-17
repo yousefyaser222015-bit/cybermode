@@ -1,3 +1,29 @@
+# Cybermode V16 — https, .cmap system apps, smooth pointer, lowercase ui
+
+- **Real HTTPS**: browser, `curl`/`wget` and `cypkg update` speak TLS
+  through OpenHarmony's mbedtls with SNI and certificate verification
+  against an embedded root bundle (no insecure fallback). The default
+  `cypkg update` source is the GitHub index over https.
+- **`.cmap` + `.hap` read only**: Files inspects both package formats
+  (bounded zip parsing, manifest shown, unsafe paths flagged, nothing
+  extracted or executed). Built-in system apps ship as real `.cmap`
+  packages under `/system/apps` (`notes.cmap`, `browser.cmap`,
+  `terminal.cmap`), discoverable from Files, the terminal (`ls
+  /system/apps`, `apps`) and `file`/`stat`.
+- **Smooth pointer**: the cursor is composited with save-under at
+  publish time and never baked into the composed frame, so it leaves
+  no trail in windows; pointer-only motion skips scene recomposition.
+- **Lowercase ui** throughout (app names, logo, status, headings).
+- **More unix**: `stat`, `file`, `hexdump`, `du`, `find`, `basename`,
+  `dirname`; reads may enter `/system/apps`, writes stay jailed in
+  `/storage/data`. Binary-safe file previews.
+
+Boundaries: no JavaScript, no `.cmap`/`.hap` code execution or HAP
+runtime, no Wi-Fi/Bluetooth radio, `su` switches the prompt only
+(no real root). The surprise stays behind the v16 badge.
+
+## previous release notes
+
 # Cybermode V15 — real http networking, cypkg update, unix terminal, lowercase ui
 
 V15 attaches a virtio-net card (QEMU user networking) and uses the kernel

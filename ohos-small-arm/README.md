@@ -17,7 +17,7 @@ Cybermode is a lightweight OpenHarmony 5.0.3 / LiteOS-A build for QEMU's `arm_vi
 
 ## The interface
 
-The desktop is window based, with a multitasking window manager since V13: several app windows can be open on the desktop at once, stacked in z-order. Clicking a window raises and focuses it; the focused window has a coloured frame, the others sit underneath intact. A glass status bar carries the wordmark, a v15 badge, the active app, free RAM read from `/proc/meminfo`, a running-app count and the clock. The left column holds shortcut cards for six pinned apps; the middle carries a hero panel, three live widgets (system, display, input) and a window-controls guide; the bottom is a dock with start plus one slot per app. A filled dot under a dock icon means the app is running, a hollow dot means it is minimised, and a pill behind the icon marks the active window. Clicking a running app restores it with its content and window geometry intact; clicking the active app minimises it. Switching apps keeps every other window open underneath; minimising reveals and focuses the next window.
+The desktop is window based, with a multitasking window manager since V13: several app windows can be open on the desktop at once, stacked in z-order. Clicking a window raises and focuses it; the focused window has a coloured frame, the others sit underneath intact. A glass status bar carries the wordmark, a v16 badge, the active app, free RAM read from `/proc/meminfo`, a running-app count and the clock. The left column holds shortcut cards for six pinned apps; the middle carries a hero panel, three live widgets (system, display, input) and a window-controls guide; the bottom is a dock with start plus one slot per app. A filled dot under a dock icon means the app is running, a hollow dot means it is minimised, and a pill behind the icon marks the active window. Clicking a running app restores it with its content and window geometry intact; clicking the active app minimises it. Switching apps keeps every other window open underneath; minimising reveals and focuses the next window.
 
 START opens a glass launcher panel with a user/system card, a search box (type to filter, Enter opens the first match) and a 5x2 grid of large app tiles, each with its identity-colour icon, name, tag and a running indicator. Every app has one identity colour that follows it across shortcuts, launcher, dock, status bar and window frame.
 
@@ -86,7 +86,7 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 
 ## Releases
 
-- Latest UI build: release `ohos-small-arm-v15` when published (real http over virtio-net/lwIP, cypkg update/doctor/fix, expanded unix terminal, lowercase ui); previous release `ohos-small-arm-v14` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`) — coloured per-app icon tiles, a Settings icon, a static wallpaper, and hover/press repaints limited to the control under the pointer instead of the whole frame.
+- Latest UI build: release `ohos-small-arm-v16` when published (https via mbedtls with verified certificates, .cmap system apps in /system/apps, .hap/.cmap read-only inspection, smooth save-under pointer, lowercase ui); previous `ohos-small-arm-v15` (real http over virtio-net/lwIP, cypkg update/doctor/fix, expanded unix terminal); previous release `ohos-small-arm-v14` (`OHOS_Image.bin`, `smallmmc.img.xz`, `SHA256SUMS`) — coloured per-app icon tiles, a Settings icon, a static wallpaper, and hover/press repaints limited to the control under the pointer instead of the whole frame.
 - Draggable windows and a Settings app whose toggles survive a reboot: release `ohos-small-arm-v10`.
 - Window desktop with a taskbar, launcher and per-window close button: release `ohos-small-arm-v9`.
 - Icon desktop with the first Files browser: release `ohos-small-arm-v4`.
@@ -94,6 +94,18 @@ The image boots to the desktop in about 10–25 seconds under TCG on a phone, an
 
 Filenames in the release are `OHOS_Image.bin`, `smallmmc.img.xz` and `SHA256SUMS`. After `unzip` and `xz -d smallmmc.img.xz` you boot with `-bios OHOS_Image.bin` and `-drive file=smallmmc.img`. Older builds were published as `cybermode-ohos-small-arm-v2.bin`; that name is not part of the current release and QEMU will fail with `Could not find ROM image` if it is passed to `-bios`.
 
+
+## V16 https, packages and pointer (honest boundaries)
+
+Browser, `curl`/`wget` and `cypkg update` load `https://` through
+OpenHarmony's mbedtls (`//third_party/mbedtls:mbedtls_shared`) with SNI
+and certificate verification against an embedded root bundle; a failed
+verify aborts the fetch. System apps are `.cmap` packages (stored zip +
+`manifest.txt`) seeded under `/system/apps` and inspected read-only by
+Files and the terminal; `.hap` packages get the same read-only
+inspection. Neither format executes code. The pointer is composited
+with save-under and never baked into the composed frame, so partial
+repaints cannot leave cursor ghosts in windows.
 
 ## V15 networking (honest boundaries)
 
@@ -107,9 +119,8 @@ responsive. `cypkg update` downloads a package index over HTTP
 (`cypkg repo <url>` changes the source, `cypkg doctor`/`cypkg fix` check
 and repair storage paths, the registry and manifests from the terminal).
 
-There is no TLS library in the image yet, so `https://` addresses report
-that honestly instead of loading; use the `http://` form where a site
-offers it. No JavaScript, no Wi-Fi/Bluetooth radio (virtio-net is wired
+Since V16, `https://` loads through mbedtls with verified
+certificates. No JavaScript, no Wi-Fi/Bluetooth radio (virtio-net is wired
 ethernet emulation), and no HAP runtime: Files recognises `.hap` packages
 and registers them, but they do not execute. The Terminal is a built-in
 command console on native POSIX calls inside the Cybermode process, not a

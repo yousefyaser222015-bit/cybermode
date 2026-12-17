@@ -199,6 +199,8 @@ int main(int argc, char **argv)
 {
     const char *dir = argc > 2 ? argv[2] : "/tmp/ui/frames";
     RtcOpen();
+    EnsureDemoHap();
+    EnsureSystemApps();
     LoadNotes();
     LoadSettings();
     printf("notes loaded: %lu bytes\n", (unsigned long)g_notesLen);
@@ -223,7 +225,7 @@ int main(int argc, char **argv)
     g_screen = SCREEN_HOME;
     g_ptrX = 480;
     g_ptrY = 300;
-    DrawBootSplash(62, "SETTINGS AND APPS");
+    DrawBootSplash(62, "settings and apps");
     {
         char path[256];
         snprintf(path, sizeof(path), "%s/00-boot.ppm", dir);
@@ -460,7 +462,7 @@ int main(int argc, char **argv)
     OpenFromMenu(6);
     Check(g_focus == 6, "terminal opens");
     Type("help"); Press(28);
-    Type("echo cybermode-v15"); Press(28);
+    Type("echo cybermode-v16"); Press(28);
     Type("ls"); Press(28);
     Type("pwd"); Press(28);
     Shot(dir, "30-terminal");
@@ -520,7 +522,7 @@ int main(int argc, char **argv)
         for (i = 0; i < 100 && g_netBusy; i++) usleep(100 * 1000);
         PollNetJob();
     }
-    Check(strstr(g_browseWebTitle, "tls") != NULL, "https honestly reports missing tls");
+    Check(strstr(g_browseWebTitle, "tls") != NULL, "preview https honestly reports no mbedtls");
     Shot(dir, "34-browser-https");
     CloseByX();
     /* V14: calendar + tasks */
@@ -530,7 +532,7 @@ int main(int argc, char **argv)
     Check(g_calOffset == 1, "calendar next month");
     CloseByX();
     OpenFromMenu(9);
-    Type("ship v15"); Press(28);
+    Type("ship v16"); Press(28);
     Check(g_taskCount >= 1, "task added");
     Shot(dir, "36-tasks");
     TapPx(TaskRowRect(0).x + 60, TaskRowRect(0).y + 14);
@@ -548,6 +550,80 @@ int main(int argc, char **argv)
     CloseByX();
     LoadSettings();
     Check(g_wifiPref == 1 && g_btPref == 1, "connectivity prefs survive reload");
+    /* V16: unix additions + system apps from terminal */
+    OpenFromMenu(6);
+    Type("ls /system/apps"); Press(28);
+    Type("file /system/apps/notes.cmap"); Press(28);
+    Type("stat /system/apps/browser.cmap"); Press(28);
+    Type("hexdump /system/apps/terminal.cmap"); Press(28);
+    Type("du /system/apps"); Press(28);
+    Type("find /system/apps"); Press(28);
+    Type("apps"); Press(28);
+    Shot(dir, "37b-terminal-unix-v16");
+    CloseByX();
+    /* V16: .cmap in /system/apps via Files, read only */
+    OpenFromMenu(2);
+    {
+        int row = -1;
+        int i;
+        for (i = 0; i < g_fileCount; i++) {
+            if (g_fileTypes[i] == 'S') row = i;
+        }
+        Check(row >= 0, "system-apps entry in Files");
+        if (row >= 0) {
+            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+        }
+        row = -1;
+        for (i = 0; i < g_fileCount; i++) {
+            if (g_fileTypes[i] == 'C') row = i;
+        }
+        Check(row >= 0, ".cmap apps listed in /system/apps");
+        if (row >= 0) {
+            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+        }
+    }
+    Check(g_filePreviewOpen && strstr(g_filePreview, "cmap cybermode app") != NULL &&
+          strstr(g_filePreview, "manifest:") != NULL,
+          "cmap manifest preview read only");
+    Shot(dir, "38b-cmap-info");
+    TapPx(ListButtonRect().x + ListButtonRect().w / 2, ListButtonRect().y + ListButtonRect().h / 2);
+    TapPx(FileRowRect(0).x + 100, FileRowRect(0).y + 14); /* .. back to storage */
+    Check(strcmp(g_dir, STORAGE_DIR) == 0, "up from system apps returns to storage");
+    CloseByX();
+    /* V16 mouse: move across a window, no trail left on the scanout */
+    OpenFromMenu(0);
+    {
+        static uint32_t fbcopy[WIDTH * HEIGHT];
+        int i;
+        long diffs = 0;
+        g_fb = fbcopy;
+        g_ptrX = 150; g_ptrY = 120;
+        g_fullDirty = 1;
+        RenderFrame();
+        for (i = 1; i <= 40; i++) {
+            g_ptrX = 150 + i * 15;
+            g_ptrY = 120 + i * 4;
+            RenderFrame();
+        }
+        /* reference: clean scene + pointer only at the final position */
+        ClipAll(); DrawScene(); DrawClockOverlay(); ClipAll();
+        {
+            struct Rect pr = PointerRect(g_ptrX, g_ptrY);
+            int x, y;
+            for (y = 0; y < HEIGHT; y++) {
+                for (x = 0; x < WIDTH; x++) {
+                    if (x >= pr.x && x < pr.x + pr.w && y >= pr.y && y < pr.y + pr.h) {
+                        continue;
+                    }
+                    if (fbcopy[y * WIDTH + x] != g_back[y * WIDTH + x]) diffs++;
+                }
+            }
+        }
+        printf("  mouse trail diffs outside cursor: %ld\n", diffs);
+        Check(diffs == 0, "pointer leaves no trail in window");
+        g_fb = g_back;
+    }
+    CloseByX();
     /* tidy terminal test files so the files list matches the hap check */
     unlink(STORAGE_DIR "/cypkg-index.txt");
     unlink(STORAGE_DIR "/pkg-remote-notes.txt");
@@ -567,7 +643,7 @@ int main(int argc, char **argv)
             TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
         }
     }
-    Check(g_filePreviewOpen && strstr(g_filePreview, "HAP PACKAGE") != NULL,
+    Check(g_filePreviewOpen && strstr(g_filePreview, "hap huawei") != NULL,
           "hap info preview");
     Shot(dir, "38-hap-info");
     TapPx(HapInstallRect().x + HapInstallRect().w / 2,
@@ -582,8 +658,8 @@ int main(int argc, char **argv)
     }
     Shot(dir, "39-hap-installed");
     CloseByX();
-    Check(g_zCount == 0 && g_focus == -1, "v15 apps all closed");
-    Shot(dir, "40-desktop-v15");
+    Check(g_zCount == 0 && g_focus == -1, "v16 apps all closed");
+    Shot(dir, "40-desktop-v16");
     TapPx(SurpriseBadgeRect().x + SurpriseBadgeRect().w / 2,
           SurpriseBadgeRect().y + SurpriseBadgeRect().h / 2);
     Shot(dir, "29-surprise");
