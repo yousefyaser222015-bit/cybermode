@@ -295,9 +295,16 @@ int main(int argc, char **argv)
                 row = i;
             }
         }
+        /* Regression (run 72): system-apps pushed notes.txt to row 5 while
+         * only five rows fit, so it was neither visible nor clickable. */
+        Check(row >= 0 && row - g_fileScroll < FilesVisibleRows(),
+              "notes.txt row is visible in Files");
         if (row >= 0) {
-            TapPx(FileRowRect(row).x + 100, FileRowRect(row).y + 14);
+            TapPx(FileRowRect(row - g_fileScroll).x + 100,
+                  FileRowRect(row - g_fileScroll).y + 12);
         }
+        Check(g_filePreviewOpen && strcmp(g_filePreviewName, "notes.txt") == 0,
+              "Files preview opens notes.txt");
     }
     printf("  preview open=%d name=%s len=%lu\n", g_filePreviewOpen, g_filePreviewName,
            (unsigned long)g_filePreviewLen);

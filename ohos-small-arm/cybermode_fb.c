@@ -4756,19 +4756,22 @@ static struct Rect CalcDotRect(void)
     return r;
 }
 
+/* 27px pitch: the normal 320px window fits six rows, so adding the
+ * system-apps entry at the storage root cannot push notes.txt below the
+ * visible (and clickable) part of the list. */
 static struct Rect FileRowRect(int i)
 {
     struct Rect r;
     r.x = CX + 4;
-    r.y = CY + 32 + i * 30;
+    r.y = CY + 32 + i * 27;
     r.w = CW - 8;
-    r.h = 28;
+    r.h = 25;
     return r;
 }
 
 static int FilesVisibleRows(void)
 {
-    int fit = (CONTENT_BOTTOM - 30 - (CY + 32)) / 30;
+    int fit = (CONTENT_BOTTOM - 30 - (CY + 32)) / 27;
     return fit < 1 ? 1 : fit;
 }
 
@@ -4879,7 +4882,7 @@ static void LogUiRects(void)
         LogRect("calc", i, CalcKeyRect(i / 4, i % 4));
     }
     LogRect("calc", 16, CalcDotRect());
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 12; i++) {
         LogRect("row", i, FileRowRect(i));
     }
     LogRect("list", -1, ListButtonRect());
@@ -5861,23 +5864,23 @@ static void DrawFilesScreen(void)
             FillRoundRect(r.x, r.y, r.w, r.h, 6, C_TILE_HI);
             FillRect(r.x, r.y + 4, 3, r.h - 8, C_ACCENT);
         }
-        DrawSmallFileIcon(r.x + 12, r.y + 4, g_fileTypes[idx], hot ? C_ACCENT : C_TEXT,
+        DrawSmallFileIcon(r.x + 12, r.y + 2, g_fileTypes[idx], hot ? C_ACCENT : C_TEXT,
                           hot ? C_TILE_HI : C_PANEL);
         snprintf(line, sizeof(line), "%.60s", g_fileNames[idx]);
-        DrawText(line, r.x + 42, r.y + 7, 2, 2, hot ? C_ACCENT : C_TEXT);
+        DrawText(line, r.x + 42, r.y + 5, 2, 2, hot ? C_ACCENT : C_TEXT);
         if (g_fileTypes[idx] == 'D') {
-            DrawTextRight("dir", r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
+            DrawTextRight("dir", r.x + r.w - 12, r.y + 5, 2, 2, C_MUTED);
         } else if (g_fileTypes[idx] == 'S') {
-            DrawTextRight("system apps", r.x + r.w - 12, r.y + 7, 2, 2, C_ACCENT);
+            DrawTextRight("system apps", r.x + r.w - 12, r.y + 5, 2, 2, C_ACCENT);
         } else if (g_fileTypes[idx] == 'H') {
             snprintf(line, sizeof(line), "hap %u b", g_fileSizes[idx]);
-            DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_WARN);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 5, 2, 2, C_WARN);
         } else if (g_fileTypes[idx] == 'C') {
             snprintf(line, sizeof(line), "cmap %u b", g_fileSizes[idx]);
-            DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_ACCENT);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 5, 2, 2, C_ACCENT);
         } else if (g_fileTypes[idx] == 'F') {
             snprintf(line, sizeof(line), "%u b", g_fileSizes[idx]);
-            DrawTextRight(line, r.x + r.w - 12, r.y + 7, 2, 2, C_MUTED);
+            DrawTextRight(line, r.x + r.w - 12, r.y + 5, 2, 2, C_MUTED);
         }
             row++;
         }
@@ -6801,7 +6804,8 @@ static struct Rect HitRect(int kind, int index)
         case HIT_RESIZE: r = ResizeRect(); break;
         case HIT_WINDOW: r = TitleRect(); break;
         case HIT_FILE:
-            if (index >= 0 && index < 9) r = FileRowRect(index);
+            if (index >= g_fileScroll && index - g_fileScroll < 12)
+                r = FileRowRect(index - g_fileScroll);
             break;
         case HIT_SETTING:
             if (index >= 0 && index < SETTING_COUNT) r = SettingButtonRect(index);
