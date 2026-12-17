@@ -7,7 +7,7 @@ QEMU must be started with `-qmp unix:/tmp/qmp.sock,server,nowait`.
   qmp_input.py tap X_FRAC Y_FRAC      move and left-click
   qmp_input.py click                  left button press and release
   qmp_input.py key QCODE              one key press and release, e.g. 2 or esc
-  qmp_input.py type TEXT              type ASCII letters, digits, dot, or hyphen
+  qmp_input.py type TEXT              type ASCII letters, digits, space, or punctuation
   qmp_input.py drag X0 Y0 X1 Y1       press at X0,Y0, move in steps, release at X1,Y1
   qmp_input.py reset                  system_reset, a real reboot of the guest
 """
@@ -85,15 +85,61 @@ def tap(s, fx, fy):
     button(s, False)
 
 
+# Characters that need their own QMP qcode instead of the letter/digit name.
+KEYMAP = {
+    " ": "spc",
+    "-": "minus",
+    ".": "dot",
+    "/": "slash",
+    ";": "semicolon",
+    "=": "equal",
+    ",": "comma",
+    "'": "apostrophe",
+    "[": "bracket_left",
+    "]": "bracket_right",
+    "\\": "backslash",
+    "`": "grave_accent",
+    "\n": "enter",
+}
+
+# Characters typed by holding shift over another key, as the guest keymap reads them.
+SHIFTED = {
+    "_": "minus",
+    "+": "equal",
+    ":": "semicolon",
+    '"': "apostrophe",
+    "{": "bracket_left",
+    "}": "bracket_right",
+    "|": "backslash",
+    "~": "grave_accent",
+    "<": "comma",
+    ">": "dot",
+    "?": "slash",
+}
+
+
+def char_qcode(ch):
+    """Return (qcode, needs_shift) for one character, or raise ValueError."""
+    if ch.isalpha() or ch.isdigit():
+        return ch.lower(), False
+    if ch in KEYMAP:
+        return KEYMAP[ch], False
+    if ch in SHIFTED:
+        return SHIFTED[ch], True
+    raise ValueError("unsupported character: %r" % ch)
+
+
 def type_text(s, text):
     for ch in text:
-        if ch.isalpha() or ch.isdigit() or ch in "-.":
-            qcode = {"-": "minus", ".": "dot"}.get(ch, ch.lower())
-            key(s, qcode)
-        elif ch == "\n":
-            key(s, "enter")
+        qcode, shifted = char_qcode(ch)
+        if shifted:
+            key_state(s, "shift", True)
+            try:
+                key(s, qcode)
+            finally:
+                key_state(s, "shift", False)
         else:
-            raise ValueError("unsupported character: %r" % ch)
+            key(s, qcode)
 
 def drag(s, x0, y0, x1, y1, steps=12):
     """Hold the left button and move the pointer, so the app sees one continuous drag."""
